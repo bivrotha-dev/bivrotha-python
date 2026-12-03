@@ -6,6 +6,7 @@ events whose purpose is granted leave the process.
 from __future__ import annotations
 
 import json
+import os
 import random
 import re
 import time
@@ -15,6 +16,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
+
+from .envelope_gen import PURPOSES, Envelope, Subject
 
 __all__ = ["Bivrotha", "BivrothaError", "normalize_contact"]
 
@@ -42,14 +45,32 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
-def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: str) -> dict:
+def _uuid7() -> str:
+    """The edge requires UUIDv7 event ids (stdlib only has v7 from 3.14)."""
+    b = bytearray(int(time.time() * 1000).to_bytes(6, "big") + os.urandom(10))
+    b[6] = b[6] & 0x0F | 0x70
+    b[8] = b[8] & 0x3F | 0x80
+    return str(uuid.UUID(bytes=bytes(b)))
+
+
+def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: str,
+              identifiers: list | None = None) -> Envelope:
+    """Proto-JSON event.v1.Envelope. The scoped id falls back to account/anonymous id, then a fresh one."""
+    scoped = subject.get("propertyIdScoped") or subject.get("anonymousId") or subject.get("accountId") or event_id
+    wire: Subject = {"propertyIdScoped": scoped}
+    if subject.get("accountId"):
+        wire["accountId"] = subject["accountId"]
+    if identifiers:
+        wire["identifiers"] = identifiers
     return {
-        "event_id": event_id,
-        "event": event,
-        "timestamp": _now(),
-        "subject": subject,
-        "properties": props,
-        "purpose": purpose,
+        "eventId": event_id,
+        "eventName": event,
+        "schemaVersion": 1,
+        "occurredAt": _now(),
+        "subject": wire,
+        "purposes": [PURPOSES.get(purpose, purpose)],
+        "attributes": props,
+        "provenance": {"sdk": "bivrotha-py", "sdkVersion": "0.1.0"},
     }
 
 
@@ -60,6 +81,7 @@ class Bivrotha:
         api_key: str | None = None,
         client_id: str | None = None,
         client_secret: str | None = None,
+        property_id: str | None = None,
         max_retries: int = 3,
         timeout: float = 10.0,
         opener: Callable[..., Any] | None = None,
@@ -69,6 +91,7 @@ class Bivrotha:
             raise ValueError("api_key or client_id+client_secret required")
         self._base = base_url.rstrip("/")
         self._key, self._cid, self._secret = api_key, client_id, client_secret
+        self._property = property_id  # set: api_key is a property secret sent as X-Bivrotha-* headers
         self._retries, self._timeout, self._sleep = max_retries, timeout, sleep
         self._open = opener or urllib.request.urlopen
         self._jwt: tuple[str, float] | None = None
@@ -111,7 +134,11 @@ class Bivrotha:
         for attempt in range(self._retries + 1):
             last = attempt >= self._retries
             try:
-                headers = {"authorization": f"Bearer {self.token()}"}
+                headers = (
+                    {"x-bivrotha-property": self._property, "x-bivrotha-secret": self._key}
+                    if self._property
+                    else {"authorization": f"Bearer {self.token()}"}
+                )
                 data = None
                 if body is not None:
                     headers["content-type"] = "application/json"
@@ -136,14 +163,14 @@ class Bivrotha:
         """Returns False (and sends nothing) when the purpose is not consented. The key is reused across retries."""
         if not self._allowed(purpose):
             return False
-        eid = str(uuid.uuid4())
+        eid = _uuid7()
         self._send("POST", "/v1/events", _envelope(eid, event, props or {}, subject or {}, purpose), eid)
         return True
 
     def batch(self, events: list[dict]) -> int:
         """Each item: event, props?, subject?, purpose?. Returns the number sent."""
         items = [
-            _envelope(str(uuid.uuid4()), e["event"], e.get("props") or {}, e.get("subject") or {},
+            _envelope(_uuid7(), e["event"], e.get("props") or {}, e.get("subject") or {},
                       e.get("purpose") or DEFAULT_PURPOSE)
             for e in events
             if self._allowed(e.get("purpose") or DEFAULT_PURPOSE)
@@ -158,12 +185,9 @@ class Bivrotha:
         if not self._allowed(purpose):
             return False
         subject = {k: v for k, v in (("accountId", account_id), ("anonymousId", anonymous_id)) if v}
-        body: dict[str, Any] = {"subject": subject}
-        if contact:
-            body["contact"] = normalize_contact(contact)
-        if traits:
-            body["traits"] = traits
-        self._send("POST", "/v1/identify", body, str(uuid.uuid4()))
+        ids = [{"kind": k, "value": v} for k, v in normalize_contact(contact or {}).items()]
+        eid = _uuid7()
+        self._send("POST", "/v1/identify", _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
         return True
 
     def features(self, subject: str, patterns: list[str], purpose: str) -> dict:
