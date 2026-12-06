@@ -101,6 +101,8 @@ def test_conformance(c, mode):
 
 
 def test_generated_envelope_in_sync():
+    if not (pathlib.Path(__file__).parents[3] / "proto").is_dir():
+        pytest.skip("needs the monorepo's proto/ (standalone mirror)")
     gen = pathlib.Path(__file__).parents[1] / "gen_envelope.mjs"
     r = subprocess.run(["node", str(gen), "--check"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
