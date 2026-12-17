@@ -194,10 +194,12 @@ class Bivrotha:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
-    def recommend(self, slot: str, catalog: str, subject: str | None = None,
-                  limit: int | None = None, purpose: str | None = None) -> dict:
-        req = {"slot": slot, "catalog": catalog}
-        for k, v in (("subject", subject), ("limit", limit), ("purpose", purpose)):
+    def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
+                  limit: int | None = None, purpose: str | None = None, **body) -> dict:
+        """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
+        strategy, itemId, segmentId, candidateIds, seenIds, filters, rules, fields."""
+        req = {k: v for k, v in body.items() if v is not None}
+        for k, v in (("slot", slot), ("catalog", catalog), ("subject", subject), ("limit", limit), ("purpose", purpose)):
             if v is not None:
                 req[k] = v
         return self._send("POST", "/v1/recommend", req)

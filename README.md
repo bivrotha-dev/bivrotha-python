@@ -35,7 +35,7 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `batch(events) -> int` | `POST /v1/batch` | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent |
 | `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify` | contact: `email`, `phone` |
 | `features(subject, patterns, purpose)` | `GET /v1/profiles/{subject}/features` | |
-| `recommend(slot, catalog, subject=None, limit=None, purpose=None)` | `POST /v1/recommend` | |
+| `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)` | `POST /v1/recommend` | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
 idempotency key; other failures raise `BivrothaError` with `.status`. Event ids are UUIDv7 and every
