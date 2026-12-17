@@ -1,11 +1,50 @@
 # Bivrotha Python SDK
 
-Server-side Python client for sending events to Bivrotha.
+Server-side Python client for sending consent-gated events to Bivrotha. Python 3.10+, standard
+library only.
 
-```
+## Install
+
+```sh
 pip install bivrotha
 ```
 
-Docs: https://bivrotha.com/docs
+## Usage
 
-This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues here; changes land upstream and sync automatically.
+```python
+import os
+from bivrotha import Bivrotha, BivrothaError
+
+bv = Bivrotha(
+    "https://edge.bivrotha.com",
+    api_key=os.environ["BIVROTHA_PROPERTY_SECRET"],
+    property_id=os.environ["BIVROTHA_PROPERTY_ID"],   # property secret sent as X-Bivrotha-* headers
+)
+# or: Bivrotha(base_url, client_id=..., client_secret=...)  (OAuth client credentials)
+
+bv.set_consent(["analytics"])          # fail-closed: nothing is sent before this
+bv.track("purchase", {"total": 42}, subject={"accountId": "u_1"})
+bv.identify(account_id="u_1", contact={"email": " A@B.com "})   # normalised; the edge tokenises
+bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  # -> 1 (advertising not granted)
+```
+
+| Method | Route | Notes |
+|---|---|---|
+| `set_consent(purposes)` | – | replaces the granted set; unset = everything dropped |
+| `track(event, props=None, subject=None, purpose="analytics") -> bool` | `POST /v1/events` | `False` when the purpose is not granted |
+| `batch(events) -> int` | `POST /v1/batch` | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent |
+| `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify` | contact: `email`, `phone` |
+| `features(subject, patterns, purpose)` | `GET /v1/profiles/{subject}/features` | |
+| `recommend(slot, catalog, subject=None, limit=None, purpose=None)` | `POST /v1/recommend` | |
+
+Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
+idempotency key; other failures raise `BivrothaError` with `.status`. Event ids are UUIDv7 and every
+event carries its purpose, as the edge requires.
+
+Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).
+
+## Compatibility and support
+
+- Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every mobile SDK passes the same conformance suite (`mobile-conformance.json`: consent gating, batching, retries, UUIDv7 ids, purposes); every server SDK passes `conformance.json`.
+- Versioning: semver. Before 1.0 a minor release may change the API and says so in `CHANGELOG.md`; see the [stability promise](STABILITY.md).
+- This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues here; changes land upstream and sync automatically.
