@@ -25,9 +25,27 @@ DEFAULT_PURPOSE = "analytics"
 
 
 class BivrothaError(Exception):
-    def __init__(self, status: int, message: str):
-        super().__init__(message)
+    """Parses the API error shape {error, message, fields:[{path, rule}], requestId, docs}.
+    `body` is kept raw; non-JSON bodies become the message."""
+
+    def __init__(self, status: int, body: str):
+        try:
+            j = json.loads(body) if body else {}
+        except ValueError:
+            j = {}
+        j = j if isinstance(j, dict) else {}
         self.status = status
+        self.body = body
+        self.code = str(j.get("error") or j.get("code") or f"http_{status}")
+        self.message = str(j.get("message") or body[:500] or self.code)
+        self.fields = [f for f in j.get("fields") or [] if isinstance(f, dict) and "path" in f]
+        self.request_id = j.get("requestId")
+        self.docs = j.get("docs")
+        super().__init__(f"bivrotha: http {status} {self.code}: {self.message}")
+
+    @property
+    def retryable(self) -> bool:
+        return self.status in (0, 408, 429) or self.status >= 500
 
 
 def normalize_contact(c: dict[str, str]) -> dict[str, str]:

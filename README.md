@@ -38,7 +38,8 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)` | `POST /v1/recommend` | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
-idempotency key; other failures raise `BivrothaError` with `.status`. Event ids are UUIDv7 and every
+idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,
+`.message`, `.fields`, `.request_id`, `.docs` and `.retryable` (the API error shape). Event ids are UUIDv7 and every
 event carries its purpose, as the edge requires.
 
 Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).

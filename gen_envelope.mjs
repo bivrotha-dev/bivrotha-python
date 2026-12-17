@@ -95,4 +95,24 @@ for (const [p, text] of out) {
     }
   } else writeFileSync(join(root, p), text);
 }
+// Hand-written purpose maps in the other SDKs must list every proto purpose (MOB-6): a new purpose
+// in common.proto fails here until each SDK accepts it. Ruby builds the wire form from the short name.
+const HAND = [
+  ["sdk/node/src/purposes.ts", false],
+  ["sdk/ruby/lib/bivrotha.rb", false],
+  ["sdk/php/src/Client.php", true],
+  ["sdk/java/src/main/java/com/bivrotha/Bivrotha.java", true],
+  ["sdk/dotnet/src/Bivrotha/BivrothaClient.cs", true],
+  ["sdk/rust/src/lib.rs", true],
+];
+for (const [p, wire] of HAND) {
+  const text = read(p);
+  for (const name of purposes) {
+    const short = name.toLowerCase();
+    if (!new RegExp(`\\b${short}\\b`).test(text) || (wire && !text.includes(`PURPOSE_${name}`))) {
+      console.error(`${p}: purpose ${short} (PURPOSE_${name}) missing`);
+      stale = true;
+    }
+  }
+}
 process.exit(stale ? 1 : 0);
