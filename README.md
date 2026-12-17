@@ -28,18 +28,18 @@ bv.identify(account_id="u_1", contact={"email": " A@B.com "})   # normalised; th
 bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  # -> 1 (advertising not granted)
 ```
 
-| Method | Route | Notes |
-|---|---|---|
-| `set_consent(purposes)` | – | replaces the granted set; unset = everything dropped |
-| `track(event, props=None, subject=None, purpose="analytics") -> bool` | `POST /v1/events` | `False` when the purpose is not granted |
-| `batch(events) -> int` | `POST /v1/batch` | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent |
-| `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify` | contact: `email`, `phone` |
-| `features(subject, patterns, purpose)` | `GET /v1/profiles/{subject}/features` | |
-| `flag(key, subject, segments=None, traits=None, fallback="control") -> str` | `GET /v1/flags` (cached) | local evaluation of flags ruleset v2; needs `personalization` |
-| `flag_value(key, subject, fallback, ...)` | – | typed value; `fallback` on another type or unknown flag |
-| `flag_decision(key, subject, ...) -> dict` | – | `variant`, `value`, `exposure`, `reason` |
-| `refresh_flags()` | `GET /v1/flags` | re-read now (otherwise every `flags_ttl` seconds, default 30) |
-| `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)` | `POST /v1/recommend` | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
+| Method                                                                                                 | Route                                 | Notes                                                                             |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------- | --------------------------------------------------------------------------------- |
+| `set_consent(purposes)`                                                                                | –                                     | replaces the granted set; unset = everything dropped                              |
+| `track(event, props=None, subject=None, purpose="analytics") -> bool`                                  | `POST /v1/events`                     | `False` when the purpose is not granted                                           |
+| `batch(events) -> int`                                                                                 | `POST /v1/batch`                      | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent      |
+| `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify`                   | contact: `email`, `phone`                                                         |
+| `features(subject, patterns, purpose)`                                                                 | `GET /v1/profiles/{subject}/features` |                                                                                   |
+| `flag(key, subject, segments=None, traits=None, fallback="control") -> str`                            | `GET /v1/flags` (cached)              | local evaluation of flags ruleset v2; needs `personalization`                     |
+| `flag_value(key, subject, fallback, ...)`                                                              | –                                     | typed value; `fallback` on another type or unknown flag                           |
+| `flag_decision(key, subject, ...) -> dict`                                                             | –                                     | `variant`, `value`, `exposure`, `reason`                                          |
+| `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (otherwise every `flags_ttl` seconds, default 30)                     |
+| `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)`                   | `POST /v1/recommend`                  | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
 idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,

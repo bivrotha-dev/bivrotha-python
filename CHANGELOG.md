@@ -5,6 +5,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Added
+
 - `BivrothaError` parses the API error shape: `code`, `message`, `fields`, `request_id`, `docs`, `retryable`.
 - Flags ruleset v2 evaluated in-process: `flag`, `flag_value`, `flag_decision`, `refresh_flags` and `bivrotha.flags.evaluate` (typed values, ordered rules, environments, schedules, sticky bucketing by account id, one `$exposure` per subject). Pinned to the engine by `sdk/flags-v2-vectors.json`.
 - README documents every method, its edge route, retries and errors; links to the SDK support matrix and stability promise.
