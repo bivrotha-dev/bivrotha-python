@@ -18,8 +18,9 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 from .envelope_gen import PURPOSES, Envelope, Subject
+from .flags import evaluate as evaluate_flag
 
-__all__ = ["Bivrotha", "BivrothaError", "normalize_contact"]
+__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact"]
 
 DEFAULT_PURPOSE = "analytics"
 
@@ -86,6 +87,8 @@ class Bivrotha:
         timeout: float = 10.0,
         opener: Callable[..., Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        flags_ttl: float = 30.0,
+        environment: str | None = None,
     ):
         if not api_key and not (client_id and client_secret):
             raise ValueError("api_key or client_id+client_secret required")
@@ -96,6 +99,10 @@ class Bivrotha:
         self._open = opener or urllib.request.urlopen
         self._jwt: tuple[str, float] | None = None
         self._consent: frozenset[str] | None = None  # None = unset = denied
+        # Flags ruleset v2, fetched once and re-read every flags_ttl seconds (evaluated in-process).
+        self._flags_ttl, self._env_override = flags_ttl, environment
+        self._flags: tuple[dict[str, dict], str | None, float] | None = None
+        self._exposed: dict[str, None] = {}
 
     def set_consent(self, purposes: Iterable[str]) -> None:
         self._consent = frozenset(purposes)
@@ -203,3 +210,74 @@ class Bivrotha:
             if v is not None:
                 req[k] = v
         return self._send("POST", "/v1/recommend", req)
+
+    # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
+
+    def refresh_flags(self) -> dict[str, dict]:
+        """Fetches the property's flag document now."""
+        doc = self._send("GET", "/v1/flags") or {}
+        flags = {f["key"]: f for f in doc.get("flags") or []}
+        self._flags = (flags, doc.get("environment"), time.monotonic())
+        return flags
+
+    def _ruleset(self) -> tuple[dict[str, dict], str | None]:
+        # shortcut: lazy TTL re-read, no SSE stream; add /v1/flags/stream if seconds matter.
+        if self._flags is None or time.monotonic() - self._flags[2] >= self._flags_ttl:
+            try:
+                self.refresh_flags()
+            except (BivrothaError, OSError, ValueError):
+                if self._flags is None:
+                    raise
+        assert self._flags is not None
+        return self._flags[0], self._flags[1]
+
+    def flag_decision(self, key: str, subject: str | None, *, segments: list[str] | None = None,
+                      traits: dict | None = None, fallback: str = "control") -> dict:
+        """{variant, value, exposure, reason}. `subject` should be the account id once known, so the
+        variant is the same on every device (FLG-3). Without the personalization purpose, or for an
+        unknown flag, the fallback. One `$exposure` event is logged per subject, flag and variant."""
+        miss = {"variant": fallback, "value": fallback, "exposure": False}
+        if not self._allowed("personalization"):
+            return {**miss, "reason": "no_consent"}
+        try:
+            flags, env = self._ruleset()
+        except (BivrothaError, OSError, ValueError):
+            return {**miss, "reason": "unknown_flag"}
+        f = flags.get(key)
+        if f is None:
+            return {**miss, "reason": "unknown_flag"}
+        d = evaluate_flag(f, {
+            "subject": subject, "personalization": True, "segments": segments or [],
+            "traits": traits or {}, "environment": self._env_override or env,
+            "now": int(time.time() * 1000),
+        })
+        if d["exposure"] and subject:
+            self._expose(key, d["variant"], subject)
+        return {**d, "reason": "evaluated" if d["exposure"] else "default"}
+
+    def _expose(self, key: str, variant: str, subject: str) -> None:
+        k = f"{key}\0{variant}\0{subject}"
+        if k in self._exposed or not self._allowed(DEFAULT_PURPOSE):
+            return
+        self._exposed[k] = None
+        if len(self._exposed) > 50_000:  # bounded: forget the oldest; readouts dedupe repeats
+            del self._exposed[next(iter(self._exposed))]
+        try:
+            self.track("$exposure", {"flag": key, "variant": variant}, {"anonymousId": subject})
+        except (BivrothaError, OSError):
+            pass  # an exposure must never break the caller's request
+
+    def flag(self, key: str, subject: str | None, **kw: Any) -> str:
+        return self.flag_decision(key, subject, **kw)["variant"]
+
+    def flag_value(self, key: str, subject: str | None, fallback: Any, **kw: Any) -> Any:
+        """Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type."""
+        d = self.flag_decision(key, subject, **kw)
+        v = d["value"] if d["reason"] in ("evaluated", "default") else None
+        if v is None or fallback is None:
+            return fallback if v is None else v
+        if isinstance(fallback, bool) or isinstance(v, bool):
+            return v if isinstance(v, bool) and isinstance(fallback, bool) else fallback
+        if isinstance(fallback, (int, float)):
+            return v if isinstance(v, (int, float)) else fallback
+        return v if isinstance(v, type(fallback)) else fallback
