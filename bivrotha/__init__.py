@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,12 +18,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
+from . import routes_gen as routes
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact"]
+__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact", "read_sse"]
 
 DEFAULT_PURPOSE = "analytics"
+# Client credentials are exchanged at the management app, not the edge (C7).
+DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
 
 
 class BivrothaError(Exception):
@@ -58,6 +62,25 @@ def normalize_contact(c: dict[str, str]) -> dict[str, str]:
         digits = re.sub(r"[^\d+]", "", c["phone"])
         out["phone"] = "+" + digits[1:].replace("+", "") if digits.startswith("+") else digits
     return out
+
+
+def read_sse(lines: Iterable[bytes]):
+    """Yields {event, id, data} for each server-sent event in a byte-line stream."""
+    ev: dict[str, str] = {"event": "message", "id": ""}
+    data: list[str] | None = None
+    for raw in lines:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        if not line:
+            if data is not None:
+                yield {**ev, "data": "\n".join(data)}
+            ev, data = {"event": "message", "id": ""}, None
+        elif not line.startswith(":"):
+            k, _, v = line.partition(":")
+            v = v[1:] if v.startswith(" ") else v
+            if k in ("event", "id"):
+                ev[k] = v
+            elif k == "data":
+                data = (data or []) + [v]
 
 
 def _now() -> str:
@@ -107,7 +130,13 @@ class Bivrotha:
         sleep: Callable[[float], None] = time.sleep,
         flags_ttl: float = 30.0,
         environment: str | None = None,
+        token_url: str = DEFAULT_TOKEN_URL,
+        flags_mode: str = "stream",
+        offline_dir: str | None = None,
     ):
+        """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
+        on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
+        GET /v1/flags every flags_ttl seconds, conditional on the ETag."""
         if not api_key and not (client_id and client_secret):
             raise ValueError("api_key or client_id+client_secret required")
         self._base = base_url.rstrip("/")
@@ -120,7 +149,15 @@ class Bivrotha:
         # Flags ruleset v2, fetched once and re-read every flags_ttl seconds (evaluated in-process).
         self._flags_ttl, self._env_override = flags_ttl, environment
         self._flags: tuple[dict[str, dict], str | None, float] | None = None
+        self._etag = ""
+        self._token_url, self._flags_mode = token_url, flags_mode
+        self._stream: threading.Thread | None = None
+        self._stream_live = False
+        self._closed = threading.Event()
         self._exposed: dict[str, None] = {}
+        # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
+        self._outbox = os.path.join(offline_dir, "bivrotha-outbox.jsonl") if offline_dir else None
+        self._outbox_lock = threading.Lock()
 
     def set_consent(self, purposes: Iterable[str]) -> None:
         self._consent = frozenset(purposes)
@@ -135,6 +172,14 @@ class Bivrotha:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
+    def _request_etag(self, req: urllib.request.Request) -> tuple[int, bytes, str]:
+        try:
+            with self._open(req, timeout=self._timeout) as r:
+                h = getattr(r, "headers", None)
+                return r.status, r.read(), (h.get("etag") if h else None) or ""
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), ""
+
     def token(self) -> str:
         if self._key:
             return self._key
@@ -145,7 +190,7 @@ class Bivrotha:
             {"grant_type": "client_credentials", "client_id": self._cid, "client_secret": self._secret}
         ).encode()
         req = urllib.request.Request(
-            f"{self._base}/v1/oauth/token", data=body, method="POST",
+            self._token_url, data=body, method="POST",
             headers={"content-type": "application/x-www-form-urlencoded"},
         )
         status, raw = self._request(req)
@@ -189,7 +234,7 @@ class Bivrotha:
         if not self._allowed(purpose):
             return False
         eid = _uuid7()
-        self._send("POST", "/v1/events", _envelope(eid, event, props or {}, subject or {}, purpose), eid)
+        self._deliver(routes.EVENTS, _envelope(eid, event, props or {}, subject or {}, purpose), eid)
         return True
 
     def batch(self, events: list[dict]) -> int:
@@ -201,7 +246,7 @@ class Bivrotha:
             if self._allowed(e.get("purpose") or DEFAULT_PURPOSE)
         ]
         if items:
-            self._send("POST", "/v1/batch", {"events": items}, str(uuid.uuid4()))
+            self._deliver(routes.BATCH, {"events": items}, str(uuid.uuid4()))
         return len(items)
 
     def identify(self, account_id: str | None = None, anonymous_id: str | None = None,
@@ -212,8 +257,58 @@ class Bivrotha:
         subject = {k: v for k, v in (("accountId", account_id), ("anonymousId", anonymous_id)) if v}
         ids = [{"kind": k, "value": v} for k, v in normalize_contact(contact or {}).items()]
         eid = _uuid7()
-        self._send("POST", "/v1/identify", _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
+        self._deliver(routes.IDENTIFY,
+                      _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
         return True
+
+    def revoke(self, subject: str, purposes: Iterable[str] | None = None,
+               erase: bool = False) -> dict | None:
+        """Withdraws purposes (all when omitted) for a subject: collection stops and derived data is
+        dropped. erase=True also deletes the subject's raw events, like a deletion request."""
+        body: dict[str, Any] = {"subject": subject}
+        if purposes is not None:
+            body["purposes"] = [PURPOSES.get(p, p) for p in purposes]
+        if erase:
+            body["erase"] = True
+        return self._send("POST", routes.CONSENT_REVOKE, body, str(uuid.uuid4()))
+
+    def _deliver(self, path: str, body: Any, idem: str) -> None:
+        """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
+        raised (the idempotency key travels with it, so a replay never double-counts)."""
+        try:
+            self._send("POST", path, body, idem)
+        except (BivrothaError, OSError) as e:
+            if self._outbox is None or (isinstance(e, BivrothaError) and not e.retryable):
+                raise
+            with self._outbox_lock, open(self._outbox, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"path": path, "body": body, "idem": idem}) + "\n")
+            return
+        self.flush_offline()
+
+    def flush_offline(self) -> int:
+        """Replays the offline outbox in order; stops at the first transient failure. A permanent
+        4xx drops that entry. Returns the number of entries still waiting."""
+        if self._outbox is None or not os.path.exists(self._outbox):
+            return 0
+        with self._outbox_lock:
+            with open(self._outbox, encoding="utf-8") as f:
+                items = [json.loads(line) for line in f if line.strip()]
+            left = []
+            for i, it in enumerate(items):
+                try:
+                    self._send("POST", it["path"], it["body"], it["idem"])
+                except BivrothaError as e:
+                    if e.retryable:
+                        left = items[i:]
+                        break
+                except OSError:
+                    left = items[i:]
+                    break
+            tmp = self._outbox + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(x) + "\n" for x in left)
+            os.replace(tmp, self._outbox)
+            return len(left)
 
     def features(self, subject: str, patterns: list[str], purpose: str) -> dict:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
@@ -227,20 +322,84 @@ class Bivrotha:
         for k, v in (("slot", slot), ("catalog", catalog), ("subject", subject), ("limit", limit), ("purpose", purpose)):
             if v is not None:
                 req[k] = v
-        return self._send("POST", "/v1/recommend", req)
+        return self._send("POST", routes.RECOMMEND, req)
 
     # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
 
+    def _auth_headers(self) -> dict[str, str]:
+        if self._property:
+            return {"x-bivrotha-property": self._property, "x-bivrotha-secret": self._key or ""}
+        return {"authorization": f"Bearer {self.token()}"}
+
     def refresh_flags(self) -> dict[str, dict]:
-        """Fetches the property's flag document now."""
-        doc = self._send("GET", "/v1/flags") or {}
+        """Fetches the property's flag document now, conditional on the last ETag."""
+        headers = self._auth_headers()
+        if self._etag and self._flags is not None:
+            headers["if-none-match"] = self._etag
+        status, raw, etag = self._request_etag(urllib.request.Request(
+            self._base + routes.FLAGS, method="GET", headers=headers))
+        if status == 304 and self._flags is not None:
+            self._flags = (self._flags[0], self._flags[1], time.monotonic())
+            return self._flags[0]
+        if status >= 300:
+            raise BivrothaError(status, raw.decode(errors="replace"))
+        return self._apply_flags(json.loads(raw) if raw else {}, etag)
+
+    def _apply_flags(self, doc: dict, etag: str) -> dict[str, dict]:
         flags = {f["key"]: f for f in doc.get("flags") or []}
         self._flags = (flags, doc.get("environment"), time.monotonic())
+        self._etag = etag
         return flags
 
+    def close(self) -> None:
+        """Stops the flag stream. The client stays usable (TTL re-reads)."""
+        self._closed.set()
+
+    def _start_stream(self) -> None:
+        if self._stream is None and self._flags_mode == "stream" and not self._closed.is_set():
+            self._stream = threading.Thread(target=self._stream_loop, daemon=True,
+                                            name="bivrotha-flags")
+            self._stream.start()
+
+    def _stream_loop(self) -> None:
+        backoff = 1.0
+        while not self._closed.is_set():
+            try:
+                if self._stream_once():
+                    backoff = 1.0
+            except Exception:  # noqa: BLE001 - reconnect on any failure
+                pass
+            self._stream_live = False
+            # The server closes streams every few minutes on purpose; reconnect with jitter.
+            if self._closed.wait(backoff / 2 + random.random() * backoff):
+                return
+            backoff = min(backoff * 2, 30.0)
+
+    def _stream_once(self) -> bool:
+        headers = {**self._auth_headers(), "accept": "text/event-stream"}
+        if self._etag:
+            headers["last-event-id"] = self._etag
+        req = urllib.request.Request(self._base + routes.FLAGS_STREAM, headers=headers)
+        healthy = False
+        # The server pings well inside this read timeout; a silent socket is treated as dead.
+        with self._open(req, timeout=max(self._timeout, 90.0)) as r:
+            if r.status != 200:
+                return False
+            self._stream_live = True
+            for ev in read_sse(r):
+                if self._closed.is_set():
+                    break
+                if ev["event"] == "flags":
+                    self._apply_flags(json.loads(ev["data"]), ev["id"])
+                    healthy = True
+        return healthy
+
     def _ruleset(self) -> tuple[dict[str, dict], str | None]:
-        # shortcut: lazy TTL re-read, no SSE stream; add /v1/flags/stream if seconds matter.
-        if self._flags is None or time.monotonic() - self._flags[2] >= self._flags_ttl:
+        self._start_stream()
+        # While the stream is connected it pushes every change; the TTL re-read is the fallback.
+        stale = self._flags is not None and not self._stream_live and \
+            time.monotonic() - self._flags[2] >= self._flags_ttl
+        if self._flags is None or stale:
             try:
                 self.refresh_flags()
             except (BivrothaError, OSError, ValueError):
