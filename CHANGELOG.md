@@ -6,10 +6,15 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Flags stay current through `GET /v1/flags/stream` (`flags_mode="stream"`, the default; `close()` stops it); `"poll"` re-reads with the ETag. `revoke()`, and an offline outbox (`offline_dir`, `flush_offline()`).
 - `BivrothaError` parses the API error shape: `code`, `message`, `fields`, `request_id`, `docs`, `retryable`.
 - Flags ruleset v2 evaluated in-process: `flag`, `flag_value`, `flag_decision`, `refresh_flags` and `bivrotha.flags.evaluate` (typed values, ordered rules, environments, schedules, sticky bucketing by account id, one `$exposure` per subject). Pinned to the engine by `sdk/flags-v2-vectors.json`.
 - README documents every method, its edge route, retries and errors; links to the SDK support matrix and stability promise.
 - Release workflow publishes to the registry when enabled (see the monorepo `docs/sdk-releasing.md`).
+
+### Fixed
+
+- Client credentials are exchanged at `token_url` (default `https://app.bivrotha.com/api/oauth/token`); the edge has no token route.
 
 ## [0.1.0]
 
