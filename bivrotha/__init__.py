@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -20,9 +21,11 @@ from typing import Any, Callable, Iterable
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact"]
+__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact", "read_sse"]
 
 DEFAULT_PURPOSE = "analytics"
+# Client credentials are exchanged at the management app, not the edge (C7).
+DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
 
 
 class BivrothaError(Exception):
@@ -58,6 +61,25 @@ def normalize_contact(c: dict[str, str]) -> dict[str, str]:
         digits = re.sub(r"[^\d+]", "", c["phone"])
         out["phone"] = "+" + digits[1:].replace("+", "") if digits.startswith("+") else digits
     return out
+
+
+def read_sse(lines: Iterable[bytes]):
+    """Yields {event, id, data} for each server-sent event in a byte-line stream."""
+    ev: dict[str, str] = {"event": "message", "id": ""}
+    data: list[str] | None = None
+    for raw in lines:
+        line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+        if not line:
+            if data is not None:
+                yield {**ev, "data": "\n".join(data)}
+            ev, data = {"event": "message", "id": ""}, None
+        elif not line.startswith(":"):
+            k, _, v = line.partition(":")
+            v = v[1:] if v.startswith(" ") else v
+            if k in ("event", "id"):
+                ev[k] = v
+            elif k == "data":
+                data = (data or []) + [v]
 
 
 def _now() -> str:
@@ -107,7 +129,12 @@ class Bivrotha:
         sleep: Callable[[float], None] = time.sleep,
         flags_ttl: float = 30.0,
         environment: str | None = None,
+        token_url: str = DEFAULT_TOKEN_URL,
+        flags_mode: str = "stream",
     ):
+        """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
+        on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
+        GET /v1/flags every flags_ttl seconds, conditional on the ETag."""
         if not api_key and not (client_id and client_secret):
             raise ValueError("api_key or client_id+client_secret required")
         self._base = base_url.rstrip("/")
@@ -120,6 +147,11 @@ class Bivrotha:
         # Flags ruleset v2, fetched once and re-read every flags_ttl seconds (evaluated in-process).
         self._flags_ttl, self._env_override = flags_ttl, environment
         self._flags: tuple[dict[str, dict], str | None, float] | None = None
+        self._etag = ""
+        self._token_url, self._flags_mode = token_url, flags_mode
+        self._stream: threading.Thread | None = None
+        self._stream_live = False
+        self._closed = threading.Event()
         self._exposed: dict[str, None] = {}
 
     def set_consent(self, purposes: Iterable[str]) -> None:
@@ -135,6 +167,14 @@ class Bivrotha:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
+    def _request_etag(self, req: urllib.request.Request) -> tuple[int, bytes, str]:
+        try:
+            with self._open(req, timeout=self._timeout) as r:
+                h = getattr(r, "headers", None)
+                return r.status, r.read(), (h.get("etag") if h else None) or ""
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), ""
+
     def token(self) -> str:
         if self._key:
             return self._key
@@ -145,7 +185,7 @@ class Bivrotha:
             {"grant_type": "client_credentials", "client_id": self._cid, "client_secret": self._secret}
         ).encode()
         req = urllib.request.Request(
-            f"{self._base}/v1/oauth/token", data=body, method="POST",
+            self._token_url, data=body, method="POST",
             headers={"content-type": "application/x-www-form-urlencoded"},
         )
         status, raw = self._request(req)
@@ -231,16 +271,80 @@ class Bivrotha:
 
     # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
 
+    def _auth_headers(self) -> dict[str, str]:
+        if self._property:
+            return {"x-bivrotha-property": self._property, "x-bivrotha-secret": self._key or ""}
+        return {"authorization": f"Bearer {self.token()}"}
+
     def refresh_flags(self) -> dict[str, dict]:
-        """Fetches the property's flag document now."""
-        doc = self._send("GET", "/v1/flags") or {}
+        """Fetches the property's flag document now, conditional on the last ETag."""
+        headers = self._auth_headers()
+        if self._etag and self._flags is not None:
+            headers["if-none-match"] = self._etag
+        status, raw, etag = self._request_etag(urllib.request.Request(
+            self._base + "/v1/flags", method="GET", headers=headers))
+        if status == 304 and self._flags is not None:
+            self._flags = (self._flags[0], self._flags[1], time.monotonic())
+            return self._flags[0]
+        if status >= 300:
+            raise BivrothaError(status, raw.decode(errors="replace"))
+        return self._apply_flags(json.loads(raw) if raw else {}, etag)
+
+    def _apply_flags(self, doc: dict, etag: str) -> dict[str, dict]:
         flags = {f["key"]: f for f in doc.get("flags") or []}
         self._flags = (flags, doc.get("environment"), time.monotonic())
+        self._etag = etag
         return flags
 
+    def close(self) -> None:
+        """Stops the flag stream. The client stays usable (TTL re-reads)."""
+        self._closed.set()
+
+    def _start_stream(self) -> None:
+        if self._stream is None and self._flags_mode == "stream" and not self._closed.is_set():
+            self._stream = threading.Thread(target=self._stream_loop, daemon=True,
+                                            name="bivrotha-flags")
+            self._stream.start()
+
+    def _stream_loop(self) -> None:
+        backoff = 1.0
+        while not self._closed.is_set():
+            try:
+                if self._stream_once():
+                    backoff = 1.0
+            except Exception:  # noqa: BLE001 - reconnect on any failure
+                pass
+            self._stream_live = False
+            # The server closes streams every few minutes on purpose; reconnect with jitter.
+            if self._closed.wait(backoff / 2 + random.random() * backoff):
+                return
+            backoff = min(backoff * 2, 30.0)
+
+    def _stream_once(self) -> bool:
+        headers = {**self._auth_headers(), "accept": "text/event-stream"}
+        if self._etag:
+            headers["last-event-id"] = self._etag
+        req = urllib.request.Request(self._base + "/v1/flags/stream", headers=headers)
+        healthy = False
+        # The server pings well inside this read timeout; a silent socket is treated as dead.
+        with self._open(req, timeout=max(self._timeout, 90.0)) as r:
+            if r.status != 200:
+                return False
+            self._stream_live = True
+            for ev in read_sse(r):
+                if self._closed.is_set():
+                    break
+                if ev["event"] == "flags":
+                    self._apply_flags(json.loads(ev["data"]), ev["id"])
+                    healthy = True
+        return healthy
+
     def _ruleset(self) -> tuple[dict[str, dict], str | None]:
-        # shortcut: lazy TTL re-read, no SSE stream; add /v1/flags/stream if seconds matter.
-        if self._flags is None or time.monotonic() - self._flags[2] >= self._flags_ttl:
+        self._start_stream()
+        # While the stream is connected it pushes every change; the TTL re-read is the fallback.
+        stale = self._flags is not None and not self._stream_live and \
+            time.monotonic() - self._flags[2] >= self._flags_ttl
+        if self._flags is None or stale:
             try:
                 self.refresh_flags()
             except (BivrothaError, OSError, ValueError):

@@ -38,7 +38,7 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `flag(key, subject, segments=None, traits=None, fallback="control") -> str`                            | `GET /v1/flags` (cached)              | local evaluation of flags ruleset v2; needs `personalization`                     |
 | `flag_value(key, subject, fallback, ...)`                                                              | –                                     | typed value; `fallback` on another type or unknown flag                           |
 | `flag_decision(key, subject, ...) -> dict`                                                             | –                                     | `variant`, `value`, `exposure`, `reason`                                          |
-| `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (otherwise every `flags_ttl` seconds, default 30)                     |
+| `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (ETag); `flags_mode="stream"` (default) applies `GET /v1/flags/stream` changes within seconds, `"poll"` re-reads every `flags_ttl` s; `close()` stops the stream |
 | `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)`                   | `POST /v1/recommend`                  | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
@@ -65,4 +65,5 @@ bv.flag_value("limit", "acct_1", 10)                         # typed: 20
 
 - Feature support across every SDK: [SDK support matrix](SUPPORT-MATRIX.md). Every mobile SDK passes the same conformance suite (`mobile-conformance.json`: consent gating, batching, retries, UUIDv7 ids, purposes); every server SDK passes `conformance.json`.
 - Versioning: semver. Before 1.0 a minor release may change the API and says so in `CHANGELOG.md`; see the [stability promise](STABILITY.md).
+- `client_id`/`client_secret` are exchanged at `token_url` (default `https://app.bivrotha.com/api/oauth/token`).
 - This repository is a read-only mirror of the SDK in the Bivrotha monorepo. Open issues here; changes land upstream and sync automatically.

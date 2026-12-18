@@ -4,7 +4,7 @@ import pathlib
 
 import pytest
 
-from bivrotha import Bivrotha
+from bivrotha import Bivrotha, read_sse
 from bivrotha.flags import bucket, evaluate, parse_rfc3339_ms
 
 V = json.loads((pathlib.Path(__file__).parents[2] / "flags-v2-vectors.json").read_text())
@@ -46,7 +46,7 @@ def test_client_flags_sticky_typed_and_one_exposure():
         calls.append((req.get_method(), req.full_url, req.data))
         return _Resp(json.dumps(doc if req.get_method() == "GET" else {}).encode())
 
-    c = Bivrotha("https://e", api_key="s", property_id="p", opener=opener)
+    c = Bivrotha("https://e", api_key="s", property_id="p", opener=opener, flags_mode="poll")
     assert c.flag("checkout", "acct-42") == "control"  # no consent: the fallback, no request
     assert calls == []
     c.set_consent(["analytics", "personalization"])
@@ -58,3 +58,46 @@ def test_client_flags_sticky_typed_and_one_exposure():
     assert c.flag_value("limit", "u1", 0) in (10, 20)
     assert c.flag_value("limit", "u1", "x") == "x"  # another type: the fallback
     assert c.flag("missing", "u1", fallback="fb") == "fb"
+
+
+def test_read_sse_handles_comments_crlf_and_multiline():
+    raw = b'retry: 5000\n\n: ping\n\nevent: flags\r\nid: "e2"\r\ndata: {"a":\ndata: 1}\r\n\r\n'
+    lines = io.BytesIO(raw).readlines()
+    assert list(read_sse(lines)) == [{"event": "flags", "id": '"e2"', "data": '{"a":\n1}'}]
+
+
+def test_flags_stream_applies_pushed_document():
+    import threading
+
+    pushed = {"flags": [{**FLAGS["checkout"], "enabled": False}], "environment": "prod"}
+    done = threading.Event()
+
+    def opener(req, timeout):
+        if req.full_url.endswith("/v1/flags/stream"):
+            if done.is_set():
+                raise OSError("closed")
+            done.set()
+            return _Resp(b"event: flags\nid: e2\ndata: " + json.dumps(pushed).encode() + b"\n\n")
+        return _Resp(json.dumps({"environment": "prod", "flags": [FLAGS["checkout"]]}).encode())
+
+    c = Bivrotha("https://e", api_key="s", property_id="p", opener=opener)
+    c.set_consent(["personalization"])
+    c.flag("checkout", "acct-42")
+    assert done.wait(2)
+    for _ in range(200):
+        if c._etag == "e2":
+            break
+        done.wait(0.01)
+    c.close()
+    assert c._etag == "e2" and c._flags[0]["checkout"]["enabled"] is False
+
+
+def test_client_credentials_use_the_management_token_url():
+    urls = []
+
+    def opener(req, timeout):
+        urls.append(req.full_url)
+        return _Resp(json.dumps({"access_token": "jwt", "expires_in": 3600}).encode())
+
+    c = Bivrotha("https://edge.invalid", client_id="i", client_secret="s", opener=opener)
+    assert c.token() == "jwt" and urls == ["https://app.bivrotha.com/api/oauth/token"]
