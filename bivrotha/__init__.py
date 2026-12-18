@@ -513,6 +513,22 @@ class Bivrotha:
                 req[k] = v
         return self._send("POST", routes.RECOMMEND, req)
 
+    def lookalike(self, context: dict | None = None, *, subject: dict | None = None, consent: dict | None = None,
+                  scope: str | None = None, outcomes: list[str] | None = None, explain: bool | None = None) -> dict:
+        """What visitors like this one went on to do (POST /v1/lookalike, docs/lookalikes.md): conversion,
+        AOV, categories, next items, channel, send hour, over >= 50 similar past visitors; no ids. Works from
+        `context` alone for a visitor never seen before. Nothing is attached for you."""
+        body = {"subject": subject, "context": context, "consent": consent, "scope": scope,
+                "outcomes": outcomes, "explain": explain}
+        return self._send("POST", routes.LOOKALIKE, {k: v for k, v in body.items() if v is not None})
+
+    def lookalike_score(self, seed: str, *, subject: dict | None = None, context: dict | None = None) -> dict:
+        """Similarity to a seed (segment, audience, list, `best_customers`): {"score", "percentile"}."""
+        if not seed:
+            raise ValueError("lookalike_score: seed is required")
+        body = {"seed": seed, "subject": subject, "context": context}
+        return self._send("POST", routes.LOOKALIKE_SCORE, {k: v for k, v in body.items() if v is not None})
+
     # Stated preferences (PREF-1): inference never overwrites them.
 
     def _pref_path(self, subject: str) -> str:
