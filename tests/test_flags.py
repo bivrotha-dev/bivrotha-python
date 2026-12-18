@@ -7,7 +7,10 @@ import pytest
 from bivrotha import Bivrotha, read_sse
 from bivrotha.flags import bucket, evaluate, parse_rfc3339_ms
 
-V = json.loads((pathlib.Path(__file__).parents[2] / "flags-v2-vectors.json").read_text())
+_HERE = pathlib.Path(__file__).parents[1]
+# Mirrors ship testdata/; the monorepo keeps the shared file one level up.
+_VEC = _HERE / "testdata" / "flags-v2-vectors.json"
+V = json.loads((_VEC if _VEC.exists() else _HERE.parent / "flags-v2-vectors.json").read_text())
 FLAGS = {f["key"]: f for f in V["flags"]}
 
 
