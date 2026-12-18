@@ -6,6 +6,7 @@ events whose purpose is granted leave the process.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import random
 import re
@@ -319,14 +320,24 @@ class Bivrotha:
         """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
         raised (the idempotency key travels with it, so a replay never double-counts)."""
         try:
-            self._send("POST", path, body, idem)
+            receipt = self._send("POST", path, body, idem)
         except (BivrothaError, OSError) as e:
             if self._outbox is None or (isinstance(e, BivrothaError) and not e.retryable):
                 raise
             with self._outbox_lock, open(self._outbox, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"path": path, "body": body, "idem": idem}) + "\n")
             return
+        self._note_receipt(receipt)
         self.flush_offline()
+
+    #: Warnings of the last 202 receipt: [{eventId, path, rule}]. rule "no_stored_consent" means the
+    #: subject has no stored consent, so the engine drops the event's purposes (except security).
+    warnings: list = []
+
+    def _note_receipt(self, receipt: Any) -> None:
+        self.warnings = list(receipt.get("warnings") or []) if isinstance(receipt, dict) else []
+        for w in self.warnings:
+            logging.getLogger("bivrotha").warning("event %s: %s (%s)", w.get("eventId"), w.get("rule"), w.get("path"))
 
     def flush_offline(self) -> int:
         """Replays the offline outbox in order; stops at the first transient failure. A permanent
@@ -493,7 +504,9 @@ class Bivrotha:
     def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
                   limit: int | None = None, purpose: str | None = None, **body) -> dict:
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
-        strategy, itemId, segmentId, candidateIds, seenIds, filters, rules, fields."""
+        strategy, itemId, segmentId, candidateIds, candidates, seenIds, filters, rules, fields.
+        candidates: [{"id", "brand", "size", "category", "price" (number or {"amount", "currency"}), ...}].
+        The response's "removed" lists [{"id", "reason"}] for candidates left out (seen, viewed, ...)."""
         req = {k: v for k, v in body.items() if v is not None}
         for k, v in (("slot", slot), ("catalog", catalog), ("subject", subject), ("limit", limit), ("purpose", purpose)):
             if v is not None:
