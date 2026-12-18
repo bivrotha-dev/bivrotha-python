@@ -343,6 +343,11 @@ class Bivrotha:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
+    def preference_history(self, subject: str, limit: int = 100) -> dict:
+        """Who or what set each preference value, newest first (stated, inferred or network)."""
+        s = urllib.parse.quote(subject, safe="")
+        return self._send("GET", f"/v1/profiles/{s}/preferences/history?limit={int(limit)}")
+
     def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
                   limit: int | None = None, purpose: str | None = None, **body) -> dict:
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
