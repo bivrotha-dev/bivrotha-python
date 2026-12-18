@@ -13,7 +13,10 @@ import pytest
 
 from bivrotha import Bivrotha, BivrothaError
 
-CASES = json.loads((pathlib.Path(__file__).parents[1] / "conformance.json").read_text())["cases"]
+# The one SDK conformance file (MOB-5): sdk/conformance.json upstream, testdata/ in the mirror.
+_FIX = next(p for p in (pathlib.Path(__file__).parents[1] / "testdata/conformance.json",
+                        pathlib.Path(__file__).parents[2] / "conformance.json") if p.exists())
+CASES = json.loads(_FIX.read_text())["server"]["cases"]
 
 
 LIVE = {k: os.environ.get(f"BV_{k}") for k in ("EDGE_URL", "PROPERTY_ID", "PROPERTY_SECRET")}
