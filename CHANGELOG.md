@@ -5,6 +5,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Added
+- `Bivrotha()` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and `BIVROTHA_PROPERTY_ID` when
+  unset (`NET_*` still work); `env_default(name)` exposes the shared variables.
 
 - `profile` (include, keys, explain), `alias` (merge result), `event_fate` and `recent_events`.
 - `features` sends `keys=` (globs such as `interest.*` work); the edge still reads `names=`.
