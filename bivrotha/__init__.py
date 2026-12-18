@@ -353,6 +353,82 @@ class Bivrotha:
                 req[k] = v
         return self._send("POST", routes.RECOMMEND, req)
 
+    # Stated preferences (PREF-1): inference never overwrites them.
+
+    def _pref_path(self, subject: str) -> str:
+        return routes.PROFILE_PREFERENCES.replace("{subject}", urllib.parse.quote(subject, safe=""))
+
+    def get_preferences(self, subject: str) -> dict:
+        return self._send("GET", self._pref_path(subject)) or {}
+
+    def set_preferences(self, subject: str, values: dict) -> bool:
+        """`None` as a value clears that key. Needs the personalization purpose."""
+        if not self._allowed("personalization"):
+            return False
+        self._send("PUT", self._pref_path(subject), {"values": values}, _uuid7())
+        return True
+
+    def clear_preferences(self, subject: str) -> dict:
+        return self._send("DELETE", self._pref_path(subject)) or {}
+
+    def _add_pref(self, subject: str, key: str, add: str | Iterable[str]) -> bool:
+        extra = [x for x in ([add] if isinstance(add, str) else add) if isinstance(x, str) and x]
+        if not extra:
+            return False
+        cur = ((self.get_preferences(subject).get("preferences") or {}).get(key) or {}).get("value")
+        prev = [x for x in cur if isinstance(x, str)] if isinstance(cur, list) else []
+        return self.set_preferences(subject, {key: list(dict.fromkeys(prev + extra))})
+
+    def not_interested(self, subject: str, ids: str | Iterable[str]) -> bool:
+        """Recommendations exclude these interests / item ids (`not_interested`)."""
+        return self._add_pref(subject, "not_interested", ids)
+
+    def hide_brand(self, subject: str, brands: str | Iterable[str]) -> bool:
+        """Recommendations never show items of these brands (`hidden_brands`)."""
+        return self._add_pref(subject, "hidden_brands", brands)
+
+    # Profile change feed (PRO-10).
+
+    def changes(self, after: str | None = None, subject: str | None = None,
+                limit: int | None = None, names: str | None = None) -> dict:
+        """Changes after `after`: {changes: [...], next}. names="legacy" gives segment_* kinds."""
+        q = {k: v for k, v in (("names", names), ("after", after), ("subject", subject),
+                               ("limit", limit)) if v}
+        return self._send("GET", routes.PROFILE_CHANGES + "?" + urllib.parse.urlencode(q))
+
+    def change_stream(self, after: str | None = None, subject: str | None = None,
+                      stop: threading.Event | None = None):
+        """Yields changes from the SSE stream, reconnecting from the last id with jittered
+        backoff until `stop` is set. Auth errors (4xx other than 429) raise."""
+        backoff = 1.0
+        while not (stop and stop.is_set()):
+            q = {k: v for k, v in (("after", after), ("subject", subject)) if v}
+            headers = {**self._auth_headers(), "accept": "text/event-stream"}
+            req = urllib.request.Request(
+                self._base + routes.PROFILE_CHANGES_STREAM + "?" + urllib.parse.urlencode(q),
+                headers=headers)
+            try:
+                with self._open(req, timeout=max(self._timeout, 90.0)) as r:
+                    for ev in read_sse(r):
+                        if stop and stop.is_set():
+                            return
+                        if ev["event"] != "change":
+                            continue
+                        ch = json.loads(ev["data"])
+                        after = ev["id"] or str(ch.get("id", ""))
+                        backoff = 1.0
+                        yield ch
+            except urllib.error.HTTPError as e:
+                if 400 <= e.code < 500 and e.code != 429:
+                    raise BivrothaError(e.code, e.read().decode(errors="replace")) from e
+            except (urllib.error.URLError, OSError):
+                pass
+            if stop and stop.wait(backoff / 2 + random.random() * backoff):
+                return
+            if not stop:
+                self._sleep(backoff / 2 + random.random() * backoff)
+            backoff = min(backoff * 2, 30.0)
+
     # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
 
     def _auth_headers(self) -> dict[str, str]:
