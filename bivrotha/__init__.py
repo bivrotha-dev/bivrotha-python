@@ -355,7 +355,7 @@ class Bivrotha:
 
     def features(self, subject: str, patterns: list[str], purpose: str) -> dict:
         q = urllib.parse.urlencode({"keys": ",".join(patterns), "purpose": purpose}, safe=",*")
-        return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
+        return self._send("GET", routes.PROFILE_FEATURES.replace("{subject}", urllib.parse.quote(subject, safe="")) + f"?{q}")
 
     def profile(self, subject: str, purpose: str = "personalization",
                 include: Iterable[str] | None = None, keys: Iterable[str] | None = None,
@@ -469,7 +469,7 @@ class Bivrotha:
     def preference_history(self, subject: str, limit: int = 100) -> dict:
         """Who or what set each preference value, newest first (stated, inferred or network)."""
         s = urllib.parse.quote(subject, safe="")
-        return self._send("GET", f"/v1/profiles/{s}/preferences/history?limit={int(limit)}")
+        return self._send("GET", routes.PREFERENCE_HISTORY.replace("{subject}", s) + f"?limit={int(limit)}")
 
     def set_group(self, group_id: str, kind: str | None = None, traits: dict | None = None,
                   members: list[dict] | None = None, add_members: list[dict] | None = None,
@@ -478,7 +478,7 @@ class Bivrotha:
         `add_members` / `remove_members` change it. Members are {"subject": ..., "role": ...}."""
         body = {"kind": kind, "traits": traits, "members": members,
                 "addMembers": add_members, "removeMembers": remove_members}
-        path = f"/v1/groups/{urllib.parse.quote(group_id, safe='')}"
+        path = routes.GROUP.replace("{group}", urllib.parse.quote(group_id, safe=""))
         return self._send("PUT", path, {k: v for k, v in body.items() if v is not None})
 
     def get_group(self, group_id: str, purpose: str | None = None, after: str | None = None,
@@ -487,7 +487,7 @@ class Bivrotha:
         q = urllib.parse.urlencode({k: v for k, v in
                                     {"purpose": purpose, "after": after, "limit": limit}.items()
                                     if v is not None})
-        path = f"/v1/groups/{urllib.parse.quote(group_id, safe='')}"
+        path = routes.GROUP.replace("{group}", urllib.parse.quote(group_id, safe=""))
         return self._send("GET", f"{path}?{q}" if q else path)
 
     def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
