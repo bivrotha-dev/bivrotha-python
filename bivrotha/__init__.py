@@ -340,7 +340,7 @@ class Bivrotha:
             return len(left)
 
     def features(self, subject: str, patterns: list[str], purpose: str) -> dict:
-        q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
+        q = urllib.parse.urlencode({"keys": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
     def visitor_token(self, subject: str, ttl_seconds: int | None = None) -> dict:
