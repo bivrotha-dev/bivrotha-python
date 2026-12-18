@@ -131,6 +131,7 @@ class Bivrotha:
         environment: str | None = None,
         token_url: str = DEFAULT_TOKEN_URL,
         flags_mode: str = "stream",
+        offline_dir: str | None = None,
     ):
         """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
         on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
@@ -153,6 +154,9 @@ class Bivrotha:
         self._stream_live = False
         self._closed = threading.Event()
         self._exposed: dict[str, None] = {}
+        # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
+        self._outbox = os.path.join(offline_dir, "bivrotha-outbox.jsonl") if offline_dir else None
+        self._outbox_lock = threading.Lock()
 
     def set_consent(self, purposes: Iterable[str]) -> None:
         self._consent = frozenset(purposes)
@@ -229,7 +233,7 @@ class Bivrotha:
         if not self._allowed(purpose):
             return False
         eid = _uuid7()
-        self._send("POST", "/v1/events", _envelope(eid, event, props or {}, subject or {}, purpose), eid)
+        self._deliver("/v1/events", _envelope(eid, event, props or {}, subject or {}, purpose), eid)
         return True
 
     def batch(self, events: list[dict]) -> int:
@@ -241,7 +245,7 @@ class Bivrotha:
             if self._allowed(e.get("purpose") or DEFAULT_PURPOSE)
         ]
         if items:
-            self._send("POST", "/v1/batch", {"events": items}, str(uuid.uuid4()))
+            self._deliver("/v1/batch", {"events": items}, str(uuid.uuid4()))
         return len(items)
 
     def identify(self, account_id: str | None = None, anonymous_id: str | None = None,
@@ -252,8 +256,58 @@ class Bivrotha:
         subject = {k: v for k, v in (("accountId", account_id), ("anonymousId", anonymous_id)) if v}
         ids = [{"kind": k, "value": v} for k, v in normalize_contact(contact or {}).items()]
         eid = _uuid7()
-        self._send("POST", "/v1/identify", _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
+        self._deliver("/v1/identify",
+                      _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
         return True
+
+    def revoke(self, subject: str, purposes: Iterable[str] | None = None,
+               erase: bool = False) -> dict | None:
+        """Withdraws purposes (all when omitted) for a subject: collection stops and derived data is
+        dropped. erase=True also deletes the subject's raw events, like a deletion request."""
+        body: dict[str, Any] = {"subject": subject}
+        if purposes is not None:
+            body["purposes"] = [PURPOSES.get(p, p) for p in purposes]
+        if erase:
+            body["erase"] = True
+        return self._send("POST", "/v1/consent/revoke", body, str(uuid.uuid4()))
+
+    def _deliver(self, path: str, body: Any, idem: str) -> None:
+        """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
+        raised (the idempotency key travels with it, so a replay never double-counts)."""
+        try:
+            self._send("POST", path, body, idem)
+        except (BivrothaError, OSError) as e:
+            if self._outbox is None or (isinstance(e, BivrothaError) and not e.retryable):
+                raise
+            with self._outbox_lock, open(self._outbox, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"path": path, "body": body, "idem": idem}) + "\n")
+            return
+        self.flush_offline()
+
+    def flush_offline(self) -> int:
+        """Replays the offline outbox in order; stops at the first transient failure. A permanent
+        4xx drops that entry. Returns the number of entries still waiting."""
+        if self._outbox is None or not os.path.exists(self._outbox):
+            return 0
+        with self._outbox_lock:
+            with open(self._outbox, encoding="utf-8") as f:
+                items = [json.loads(line) for line in f if line.strip()]
+            left = []
+            for i, it in enumerate(items):
+                try:
+                    self._send("POST", it["path"], it["body"], it["idem"])
+                except BivrothaError as e:
+                    if e.retryable:
+                        left = items[i:]
+                        break
+                except OSError:
+                    left = items[i:]
+                    break
+            tmp = self._outbox + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.writelines(json.dumps(x) + "\n" for x in left)
+            os.replace(tmp, self._outbox)
+            return len(left)
 
     def features(self, subject: str, patterns: list[str], purpose: str) -> dict:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
