@@ -5,6 +5,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 ## [Unreleased]
 
 ### Added
+- `Bivrotha()` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and `BIVROTHA_PROPERTY_ID` when
+  unset (`NET_*` still work); `env_default(name)` exposes the shared variables.
 
 - Flags stay current through `GET /v1/flags/stream` (`flags_mode="stream"`, the default; `close()` stops it); `"poll"` re-reads with the ETag. `revoke()`, and an offline outbox (`offline_dir`, `flush_offline()`).
 - `BivrothaError` parses the API error shape: `code`, `message`, `fields`, `request_id`, `docs`, `retryable`.

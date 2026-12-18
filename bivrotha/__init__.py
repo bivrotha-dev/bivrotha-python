@@ -27,6 +27,14 @@ __all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "money", "normalize_con
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
 DEFAULT_TOKEN_URL = "https://app.bivrotha.com/api/oauth/token"
+DEFAULT_EDGE_URL = "https://edge.bivrotha.com"
+
+
+def env_default(name: str) -> str | None:
+    """The variables the CLI, the MCP server and every server SDK share (CLI-1): BIVROTHA_<name>
+    wins; NET_<name> is the deprecated pre-rename spelling. Empty counts as unset."""
+    legacy = os.environ.get("NET_API_TOKEN") if name == "TOKEN" else None
+    return os.environ.get(f"BIVROTHA_{name}") or os.environ.get(f"NET_{name}") or legacy or None
 
 
 class BivrothaError(Exception):
@@ -148,7 +156,7 @@ def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: st
 class Bivrotha:
     def __init__(
         self,
-        base_url: str,
+        base_url: str | None = None,
         api_key: str | None = None,
         client_id: str | None = None,
         client_secret: str | None = None,
@@ -165,7 +173,13 @@ class Bivrotha:
     ):
         """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
         on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
-        GET /v1/flags every flags_ttl seconds, conditional on the ETag."""
+        GET /v1/flags every flags_ttl seconds, conditional on the ETag.
+        Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
+        BIVROTHA_PROPERTY_ID (NET_* still work)."""
+        base_url = base_url or env_default("EDGE_URL") or DEFAULT_EDGE_URL
+        if api_key is None and not client_id:
+            api_key = env_default("API_KEY")
+        property_id = property_id or env_default("PROPERTY_ID")
         if not api_key and not (client_id and client_secret):
             raise ValueError("api_key or client_id+client_secret required")
         self._base = base_url.rstrip("/")
