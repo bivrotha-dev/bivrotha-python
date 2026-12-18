@@ -1,0 +1,479 @@
+{
+  "note": "The one SDK conformance file (MOB-5). Every SDK runs a section of it: server SDKs `server`, mobile SDKs `mobile`, the browser SDK `browser`. Public mirrors copy it to testdata/conformance.json (tools/sdk-ci/overlay.py).",
+  "browser": {
+    "note": "Browser SDK (sdk/js). Same step language as `mobile`; runs against a stubbed fetch with in-memory localStorage.",
+    "cases": [
+      {
+        "name": "nothing sent or stored before consent is set",
+        "steps": [
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "flush"
+          }
+        ],
+        "expect": {
+          "sent": [],
+          "storageEmpty": true
+        }
+      },
+      {
+        "name": "denied drops pre-consent events",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "denied"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "consent",
+            "state": "granted"
+          }
+        ],
+        "expect": {
+          "sent": []
+        }
+      }
+    ]
+  },
+  "server": {
+    "note": "Server SDKs (node, py, go, ruby, php, java, dotnet, rust). Each case runs against a fake edge that replies with `responses` in order (status codes). Cases with live:true also run against the real local edge (BV_EDGE_URL, BV_PROPERTY_ID, BV_PROPERTY_SECRET) through a recording proxy, where `responses` is ignored.",
+    "cases": [
+      {
+        "name": "consent denied by default sends nothing",
+        "consent": null,
+        "responses": [],
+        "calls": [
+          {
+            "op": "track",
+            "event": "purchase",
+            "props": {
+              "a": 1
+            },
+            "subject": {
+              "accountId": "u"
+            },
+            "purpose": "analytics"
+          }
+        ],
+        "requests": 0,
+        "live": true
+      },
+      {
+        "name": "purpose outside granted set is dropped",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [],
+        "calls": [
+          {
+            "op": "track",
+            "event": "x",
+            "props": {},
+            "subject": {},
+            "purpose": "advertising"
+          }
+        ],
+        "requests": 0,
+        "live": true
+      },
+      {
+        "name": "track after consent",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [
+          200
+        ],
+        "calls": [
+          {
+            "op": "track",
+            "event": "purchase",
+            "props": {
+              "a": 1
+            },
+            "subject": {
+              "accountId": "u"
+            },
+            "purpose": "analytics"
+          }
+        ],
+        "requests": 1,
+        "path": "/v1/events",
+        "live": true,
+        "uuidv7": true,
+        "body": {
+          "eventName": "purchase",
+          "schemaVersion": 1,
+          "subject": {
+            "propertyIdScoped": "u",
+            "accountId": "u"
+          },
+          "attributes": {
+            "a": 1
+          },
+          "purposes": [
+            "PURPOSE_ANALYTICS"
+          ]
+        }
+      },
+      {
+        "name": "5xx retried with same idempotency key",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [
+          503,
+          200
+        ],
+        "calls": [
+          {
+            "op": "track",
+            "event": "p",
+            "props": {},
+            "subject": {},
+            "purpose": "analytics"
+          }
+        ],
+        "requests": 2,
+        "sameIdempotencyKey": true
+      },
+      {
+        "name": "4xx not retried and surfaces status",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [
+          400
+        ],
+        "calls": [
+          {
+            "op": "track",
+            "event": "p",
+            "props": {},
+            "subject": {},
+            "purpose": "analytics"
+          }
+        ],
+        "requests": 1,
+        "errorStatus": 400
+      },
+      {
+        "name": "batch drops events without consent",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [
+          200
+        ],
+        "calls": [
+          {
+            "op": "batch",
+            "events": [
+              {
+                "event": "a",
+                "purpose": "analytics"
+              },
+              {
+                "event": "b",
+                "purpose": "advertising"
+              }
+            ]
+          }
+        ],
+        "requests": 1,
+        "path": "/v1/batch",
+        "batchEvents": [
+          "a"
+        ],
+        "live": true
+      },
+      {
+        "name": "identify normalises contact",
+        "consent": [
+          "analytics"
+        ],
+        "responses": [
+          200
+        ],
+        "calls": [
+          {
+            "op": "identify",
+            "accountId": "a",
+            "contact": {
+              "email": " A@B.COM ",
+              "phone": "+1 (555) 010-0000"
+            }
+          }
+        ],
+        "requests": 1,
+        "path": "/v1/identify",
+        "live": true,
+        "body": {
+          "eventName": "identify",
+          "subject": {
+            "accountId": "a",
+            "identifiers": [
+              {
+                "kind": "email",
+                "value": "a@b.com"
+              },
+              {
+                "kind": "phone",
+                "value": "+15550100000"
+              }
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "mobile": {
+    "note": "Mobile SDKs (react-native, swift, kotlin, flutter, unity). Steps drive one client over a recording fake edge; `restart` builds a new client on the same storage. net: ok | offline | 503. `sent` = event names per batch POST the edge ACCEPTED (2xx), in order; requests answered 503 or thrown offline are not recorded. A track step with `times` tracks that name n times. `sentCounts` = number of events per accepted batch. Every runner also checks `invariants` against every accepted event. `bucket` vectors pin flag bucketing to engine/crates/experiment.",
+    "invariants": {
+      "eventId": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "purpose": "PURPOSE_ANALYTICS",
+      "schemaVersion": 1
+    },
+    "bucket": [
+      {
+        "salt": "variant",
+        "flag": "checkout",
+        "subject": "u1",
+        "value": "0.224690276589"
+      }
+    ],
+    "cases": [
+      {
+        "name": "nothing sent or stored before consent is set",
+        "steps": [
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "flush"
+          }
+        ],
+        "expect": {
+          "sent": [],
+          "storageEmpty": true
+        }
+      },
+      {
+        "name": "granting consent flushes the memory queue to /v1/batch",
+        "steps": [
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "consent",
+            "state": "granted"
+          }
+        ],
+        "expect": {
+          "sent": [
+            [
+              "a"
+            ]
+          ],
+          "path": "/v1/batch?k=pk"
+        }
+      },
+      {
+        "name": "denied drops pre-consent events",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "denied"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "consent",
+            "state": "granted"
+          }
+        ],
+        "expect": {
+          "sent": []
+        }
+      },
+      {
+        "name": "disk queue survives restart",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "granted"
+          },
+          {
+            "do": "net",
+            "state": "offline"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "track",
+            "name": "b"
+          },
+          {
+            "do": "net",
+            "state": "ok"
+          },
+          {
+            "do": "restart"
+          },
+          {
+            "do": "consent",
+            "state": "granted"
+          }
+        ],
+        "expect": {
+          "sent": [
+            [
+              "a",
+              "b"
+            ]
+          ],
+          "queueEmpty": true
+        }
+      },
+      {
+        "name": "revoking consent purges the queue and sends only a revoke notice",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "granted"
+          },
+          {
+            "do": "net",
+            "state": "503"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "net",
+            "state": "ok"
+          },
+          {
+            "do": "consent",
+            "state": "denied"
+          }
+        ],
+        "expect": {
+          "sent": [
+            [
+              "consent.revoke"
+            ]
+          ],
+          "queueEmpty": true
+        }
+      },
+      {
+        "name": "batches of 20 are sent when the queue fills, the rest on flush",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "granted"
+          },
+          {
+            "do": "track",
+            "name": "e",
+            "times": 21
+          },
+          {
+            "do": "flush"
+          }
+        ],
+        "expect": {
+          "sentCounts": [
+            20,
+            1
+          ],
+          "queueEmpty": true
+        }
+      },
+      {
+        "name": "5xx keeps the batch and a later flush retries it",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "granted"
+          },
+          {
+            "do": "net",
+            "state": "503"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "flush"
+          },
+          {
+            "do": "net",
+            "state": "ok"
+          },
+          {
+            "do": "flush"
+          }
+        ],
+        "expect": {
+          "sent": [
+            [
+              "a"
+            ]
+          ],
+          "queueEmpty": true
+        }
+      },
+      {
+        "name": "offline keeps the batch and a later flush retries it",
+        "steps": [
+          {
+            "do": "consent",
+            "state": "granted"
+          },
+          {
+            "do": "net",
+            "state": "offline"
+          },
+          {
+            "do": "track",
+            "name": "a"
+          },
+          {
+            "do": "flush"
+          },
+          {
+            "do": "net",
+            "state": "ok"
+          },
+          {
+            "do": "flush"
+          }
+        ],
+        "expect": {
+          "sent": [
+            [
+              "a"
+            ]
+          ],
+          "queueEmpty": true
+        }
+      }
+    ]
+  }
+}
