@@ -2,6 +2,14 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Added
+
+- Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
+  (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
+  docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
