@@ -20,7 +20,7 @@ from typing import Any, Callable, Iterable
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "normalize_contact"]
+__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "money", "normalize_contact"]
 
 DEFAULT_PURPOSE = "analytics"
 
@@ -58,6 +58,35 @@ def normalize_contact(c: dict[str, str]) -> dict[str, str]:
         digits = re.sub(r"[^\d+]", "", c["phone"])
         out["phone"] = "+" + digits[1:].replace("+", "") if digits.startswith("+") else digits
     return out
+
+
+_ZERO = set("BIF CLP DJF GNF JPY KMF KRW MGA PYG RWF UGX VND VUV XAF XOF XPF".split())
+_THREE = set("BHD JOD KWD OMR TND".split())
+_DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
+
+
+def money(amount: float | int | str, currency: str) -> dict[str, str]:
+    """The money type (EV-12) for `revenue` and prices: {"amount": "<decimal>", "currency": "ISO"}.
+
+    A number is rounded to the currency's minor unit; a string must already be a decimal. Negative
+    amounts are refunds. Raises ValueError on a bad amount or currency.
+    ``client.track("purchase", {"order_id": "o1", "revenue": money(12.3, "eur")})``
+    """
+    c = currency.strip().upper()
+    if not re.fullmatch(r"[A-Z]{3}", c):
+        raise ValueError(f"money: {currency!r} is not an ISO 4217 code")
+    if isinstance(amount, bool):
+        raise ValueError("money: a bool is not an amount")
+    if isinstance(amount, (int, float)):
+        digits = 0 if c in _ZERO else 3 if c in _THREE else 2
+        if amount != amount or amount in (float("inf"), float("-inf")):
+            raise ValueError(f"money: {amount!r} is not a decimal amount")
+        a = f"{amount:.{digits}f}"
+    else:
+        a = amount.strip()
+    if not _DECIMAL.match(a):
+        raise ValueError(f"money: {amount!r} is not a decimal amount")
+    return {"amount": a, "currency": c}
 
 
 def _now() -> str:
