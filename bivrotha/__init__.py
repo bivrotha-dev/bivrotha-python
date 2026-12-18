@@ -258,7 +258,7 @@ class Bivrotha:
                     data = json.dumps(body).encode()
                 if idem:
                     headers["idempotency-key"] = idem
-                req = urllib.request.Request(self._base + path, data=data, method=method, headers=headers)
+                req = urllib.request.Request(path if path.startswith("https://") or path.startswith("http://") else self._base + path, data=data, method=method, headers=headers)
                 status, raw = self._request(req)
             except (urllib.error.URLError, OSError):
                 if last:
@@ -391,6 +391,64 @@ class Bivrotha:
         """Did it arrive: {event: {id, status, reason?, ...}} (accepted, quarantined, dropped)."""
         return self._send("GET", routes.EVENT_FATE.replace(
             "{id}", urllib.parse.quote(event_id, safe="")))
+
+    def _mgmt(self, path: str, q: dict | None = None) -> str:
+        # Admin routes live on the management app, the host the token URL points at.
+        base = self._token_url.split("/api/oauth/token")[0].rstrip("/")
+        q = {k: v for k, v in (q or {}).items() if v is not None}
+        return f"{base}/api/v1{path}" + ("?" + urllib.parse.urlencode(q) if q else "")
+
+    def delete_events(self, subject: str | None = None, event_id: str | None = None,
+                      start: str | None = None, end: str | None = None,
+                      event_name: str | None = None, dry_run: bool = False) -> dict:
+        """DELETE /events by subject, id or time range (EV-10); dry_run counts without deleting."""
+        if not (subject or event_id or start or end):
+            raise ValueError("subject, event_id or a time range required")
+        return self._send("DELETE", self._mgmt("/events", {
+            "subject": subject, "eventId": event_id, "from": start, "to": end,
+            "eventName": event_name, "propertyId": self._property,
+            "dryRun": "true" if dry_run else None}), idem=_uuid7())
+
+    def refund(self, event_id: str, reason: str, amount: str | None = None,
+               currency: str | None = None) -> dict:
+        """POST /events/refunds: full refund when amount (a decimal string) is omitted (EV-10)."""
+        body = {k: v for k, v in (("eventId", event_id), ("reason", reason), ("amount", amount),
+                                  ("currency", currency)) if v is not None}
+        return self._send("POST", self._mgmt("/events/refunds"), body, idem=_uuid7())
+
+    def refunds(self, event_id: str | None = None) -> dict:
+        """GET /events/refunds, optionally for one purchase."""
+        return self._send("GET", self._mgmt("/events/refunds", {"eventId": event_id}))
+
+    def catalog_upsert(self, items: list[dict], catalog: str = "default", mode: str = "upsert") -> dict:
+        """PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a
+        replace session (REC-3): nothing is deleted until commit; a failed chunk aborts it."""
+        if not items:
+            return {"upserted": 0}
+        url = self._mgmt("/catalogs/items")
+        rid = None
+        if mode == "replace" and len(items) > 1000:
+            rid = self._send("POST", url + "/replace", {"catalog": catalog}, idem=_uuid7())["replaceId"]
+        upserted, deleted = 0, None
+        try:
+            for i in range(0, len(items), 1000):
+                body = {"catalog": catalog, "mode": mode, "items": items[i:i + 1000]}
+                if rid:
+                    body["replaceId"] = rid
+                r = self._send("PUT", url, body, idem=_uuid7()) or {}
+                upserted += r.get("upserted", 0)
+                deleted = r.get("deleted", deleted)
+            if rid:
+                deleted = self._send("POST", url + "/replace/commit",
+                                     {"catalog": catalog, "replaceId": rid}, idem=_uuid7())["deleted"]
+        except Exception:
+            if rid:
+                try:
+                    self._send("DELETE", url + "/replace?" + urllib.parse.urlencode({"replaceId": rid}))
+                except Exception:
+                    pass
+            raise
+        return {"upserted": upserted} if deleted is None else {"upserted": upserted, "deleted": deleted}
 
     def recent_events(self, status: str | None = None, subject: str | None = None,
                       limit: int | None = None) -> dict:
