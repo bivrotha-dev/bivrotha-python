@@ -6,6 +6,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `profile` (include, keys, explain), `alias` (merge result), `event_fate` and `recent_events`.
+- `features` sends `keys=` (globs such as `interest.*` work); the edge still reads `names=`.
 - Flags stay current through `GET /v1/flags/stream` (`flags_mode="stream"`, the default; `close()` stops it); `"poll"` re-reads with the ETag. `revoke()`, and an offline outbox (`offline_dir`, `flush_offline()`).
 - `BivrothaError` parses the API error shape: `code`, `message`, `fields`, `request_id`, `docs`, `retryable`.
 - Flags ruleset v2 evaluated in-process: `flag`, `flag_value`, `flag_decision`, `refresh_flags` and `bivrotha.flags.evaluate` (typed values, ordered rules, environments, schedules, sticky bucketing by account id, one `$exposure` per subject). Pinned to the engine by `sdk/flags-v2-vectors.json`.

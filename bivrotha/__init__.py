@@ -343,6 +343,48 @@ class Bivrotha:
         q = urllib.parse.urlencode({"keys": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
+    def profile(self, subject: str, purpose: str = "personalization",
+                include: Iterable[str] | None = None, keys: Iterable[str] | None = None,
+                explain: bool = False) -> dict:
+        """The profile document (PRO-1). An unknown subject is {"known": False}, not an error.
+        explain=True adds why each value is there (PRO-4)."""
+        q: dict = {"purpose": purpose}
+        if include:
+            q["include"] = ",".join(include)
+        if keys:
+            q["keys"] = ",".join(keys)
+        if explain:
+            q["explain"] = "1"
+        path = routes.PROFILE.replace("{subject}", urllib.parse.quote(subject, safe=""))
+        try:
+            return self._send("GET", path + "?" + urllib.parse.urlencode(q, safe=",*")) or {}
+        except BivrothaError as e:
+            if e.status == 404:
+                return {"known": False}
+            raise
+
+    def alias(self, anonymous_id: str, account_id: str,
+              purpose: str = DEFAULT_PURPOSE) -> dict | None:
+        """Joins an anonymous id to an account at login (ID-2) and says what happened:
+        {profileId, merged, accountWasKnown, eventsMoved}. None without consent.
+        A shared-device clash raises BivrothaError 409 identity_conflict."""
+        if not self._allowed(purpose):
+            return None
+        return self._send("POST", routes.ALIAS,
+                          {"anonymousId": anonymous_id, "accountId": account_id})
+
+    def event_fate(self, event_id: str) -> dict:
+        """Did it arrive: {event: {id, status, reason?, ...}} (accepted, quarantined, dropped)."""
+        return self._send("GET", routes.EVENT_FATE.replace(
+            "{id}", urllib.parse.quote(event_id, safe="")))
+
+    def recent_events(self, status: str | None = None, subject: str | None = None,
+                      limit: int | None = None) -> dict:
+        """Newest events of the property in any lane, by status and subject (P0-3)."""
+        q = {k: v for k, v in (("status", status), ("subject", subject), ("limit", limit)) if v}
+        path = routes.EVENTS + ("?" + urllib.parse.urlencode(q) if q else "")
+        return self._send("GET", path)
+
     def visitor_token(self, subject: str, ttl_seconds: int | None = None) -> dict:
         """Mint a visitor token (PRO-6) for the anonymous visitor this server served: their browser
         sends it as X-Bivrotha-Visitor to read or change only that visitor's profile.
