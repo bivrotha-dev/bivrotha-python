@@ -39,6 +39,8 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `flag_value(key, subject, fallback, ...)`                                                              | –                                     | typed value; `fallback` on another type or unknown flag                           |
 | `flag_decision(key, subject, ...) -> dict`                                                             | –                                     | `variant`, `value`, `exposure`, `reason`                                          |
 | `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (ETag); `flags_mode="stream"` (default) applies `GET /v1/flags/stream` changes within seconds, `"poll"` re-reads every `flags_ttl` s; `close()` stops the stream |
+| `revoke(subject, purposes=None, erase=False)` | `POST /v1/consent/revoke` | withdraws purposes (all when `None`) |
+| `flush_offline()` | – | with `offline_dir`, transiently failed sends wait in an outbox and replay in order |
 | `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)`                   | `POST /v1/recommend`                  | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
