@@ -343,6 +343,15 @@ class Bivrotha:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
+    def visitor_token(self, subject: str, ttl_seconds: int | None = None) -> dict:
+        """Mint a visitor token (PRO-6) for the anonymous visitor this server served: their browser
+        sends it as X-Bivrotha-Visitor to read or change only that visitor's profile.
+        Returns {token, header, subject, expiresAt}. ttl_seconds: 60 to 2592000 (default 24h)."""
+        body: dict = {"subject": subject}
+        if ttl_seconds is not None:
+            body["ttlSeconds"] = ttl_seconds
+        return self._send("POST", routes.VISITOR_TOKENS, body)
+
     def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
                   limit: int | None = None, purpose: str | None = None, **body) -> dict:
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
