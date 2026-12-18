@@ -18,6 +18,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
+from . import routes_gen as routes
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
@@ -233,7 +234,7 @@ class Bivrotha:
         if not self._allowed(purpose):
             return False
         eid = _uuid7()
-        self._deliver("/v1/events", _envelope(eid, event, props or {}, subject or {}, purpose), eid)
+        self._deliver(routes.EVENTS, _envelope(eid, event, props or {}, subject or {}, purpose), eid)
         return True
 
     def batch(self, events: list[dict]) -> int:
@@ -245,7 +246,7 @@ class Bivrotha:
             if self._allowed(e.get("purpose") or DEFAULT_PURPOSE)
         ]
         if items:
-            self._deliver("/v1/batch", {"events": items}, str(uuid.uuid4()))
+            self._deliver(routes.BATCH, {"events": items}, str(uuid.uuid4()))
         return len(items)
 
     def identify(self, account_id: str | None = None, anonymous_id: str | None = None,
@@ -256,7 +257,7 @@ class Bivrotha:
         subject = {k: v for k, v in (("accountId", account_id), ("anonymousId", anonymous_id)) if v}
         ids = [{"kind": k, "value": v} for k, v in normalize_contact(contact or {}).items()]
         eid = _uuid7()
-        self._deliver("/v1/identify",
+        self._deliver(routes.IDENTIFY,
                       _envelope(eid, "identify", traits or {}, subject, purpose, ids), eid)
         return True
 
@@ -269,7 +270,7 @@ class Bivrotha:
             body["purposes"] = [PURPOSES.get(p, p) for p in purposes]
         if erase:
             body["erase"] = True
-        return self._send("POST", "/v1/consent/revoke", body, str(uuid.uuid4()))
+        return self._send("POST", routes.CONSENT_REVOKE, body, str(uuid.uuid4()))
 
     def _deliver(self, path: str, body: Any, idem: str) -> None:
         """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
@@ -321,7 +322,7 @@ class Bivrotha:
         for k, v in (("slot", slot), ("catalog", catalog), ("subject", subject), ("limit", limit), ("purpose", purpose)):
             if v is not None:
                 req[k] = v
-        return self._send("POST", "/v1/recommend", req)
+        return self._send("POST", routes.RECOMMEND, req)
 
     # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
 
@@ -336,7 +337,7 @@ class Bivrotha:
         if self._etag and self._flags is not None:
             headers["if-none-match"] = self._etag
         status, raw, etag = self._request_etag(urllib.request.Request(
-            self._base + "/v1/flags", method="GET", headers=headers))
+            self._base + routes.FLAGS, method="GET", headers=headers))
         if status == 304 and self._flags is not None:
             self._flags = (self._flags[0], self._flags[1], time.monotonic())
             return self._flags[0]
@@ -378,7 +379,7 @@ class Bivrotha:
         headers = {**self._auth_headers(), "accept": "text/event-stream"}
         if self._etag:
             headers["last-event-id"] = self._etag
-        req = urllib.request.Request(self._base + "/v1/flags/stream", headers=headers)
+        req = urllib.request.Request(self._base + routes.FLAGS_STREAM, headers=headers)
         healthy = False
         # The server pings well inside this read timeout; a silent socket is treated as dead.
         with self._open(req, timeout=max(self._timeout, 90.0)) as r:
