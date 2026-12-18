@@ -343,6 +343,25 @@ class Bivrotha:
         q = urllib.parse.urlencode({"names": ",".join(patterns), "purpose": purpose}, safe=",*")
         return self._send("GET", f"/v1/profiles/{urllib.parse.quote(subject, safe='')}/features?{q}")
 
+    def set_group(self, group_id: str, kind: str | None = None, traits: dict | None = None,
+                  members: list[dict] | None = None, add_members: list[dict] | None = None,
+                  remove_members: list[dict] | None = None) -> dict:
+        """Account or group profile (PRO-12): traits merge, `members` replaces the list,
+        `add_members` / `remove_members` change it. Members are {"subject": ..., "role": ...}."""
+        body = {"kind": kind, "traits": traits, "members": members,
+                "addMembers": add_members, "removeMembers": remove_members}
+        path = f"/v1/groups/{urllib.parse.quote(group_id, safe='')}"
+        return self._send("PUT", path, {k: v for k, v in body.items() if v is not None})
+
+    def get_group(self, group_id: str, purpose: str | None = None, after: str | None = None,
+                  limit: int | None = None) -> dict:
+        """The group rolled up from its members' consent-gated documents (default analytics)."""
+        q = urllib.parse.urlencode({k: v for k, v in
+                                    {"purpose": purpose, "after": after, "limit": limit}.items()
+                                    if v is not None})
+        path = f"/v1/groups/{urllib.parse.quote(group_id, safe='')}"
+        return self._send("GET", f"{path}?{q}" if q else path)
+
     def recommend(self, slot: str | None = None, catalog: str | None = None, subject: str | None = None,
                   limit: int | None = None, purpose: str | None = None, **body) -> dict:
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
