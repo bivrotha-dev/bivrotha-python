@@ -52,7 +52,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   `feature`) and `InvalidCursor` (`code == "invalid_cursor"`). A 403 keeps its code
   (`server_only`, `forbidden`), lookalike calls included.
 - `recommend` documents `candidates` with attributes and the response's `removed`.
-
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
   docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
@@ -63,7 +62,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `Bivrotha()` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and `BIVROTHA_PROPERTY_ID` when
   unset (`NET_*` still work); `env_default(name)` exposes the shared variables.
-
 - `profile` (include, keys, explain), `alias` (merge result), `event_fate` and `recent_events`.
 - `features` sends `keys=` (globs such as `interest.*` work); the edge still reads `names=`.
 - Flags stay current through `GET /v1/flags/stream` (`flags_mode="stream"`, the default; `close()` stops it); `"poll"` re-reads with the ETag. `revoke()`, and an offline outbox (`offline_dir`, `flush_offline()`).
