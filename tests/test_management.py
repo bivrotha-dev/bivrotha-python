@@ -87,3 +87,24 @@ def test_org_default_and_per_call_override():
     assert urls[3] == "http://app/api/v1/catalogs/items/replace?orgId=o3"
     assert urls[-1] == "http://app/api/v1/catalogs/items/replace/commit?orgId=o3"
     assert all("orgId=o3" in u for u in urls[3:])
+
+
+def test_api_version_is_sent_as_a_header_only_when_set():
+    seen = []
+
+    class R:
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"{}"
+
+    def opener(req, timeout=None):
+        seen.append(req.get_header("Api-version"))
+        return R()
+
+    for pin in ("2026-12-19", None):
+        cl = bivrotha.Bivrotha("http://edge", api_key="bvk_k", property_id="p", opener=opener,
+                               api_version=pin, sleep=lambda s: None)
+        cl._send("GET", "/v1/status")
+    assert seen == ["2026-12-19", None]
