@@ -1,0 +1,987 @@
+{
+  "note": "Flags v2 vectors shared by engine/crates/experiment and every SDK. ctx.now: Unix ms.",
+  "bucket": [
+    {
+      "salt": "variant",
+      "flag": "checkout",
+      "subject": "u1",
+      "value": "0.224690276589"
+    },
+    {
+      "salt": "rollout",
+      "flag": "checkout",
+      "subject": "u1",
+      "value": "0.120351678085"
+    },
+    {
+      "salt": "variant",
+      "flag": "pricing",
+      "subject": "acct-42",
+      "value": "0.441675646417"
+    },
+    {
+      "salt": "rollout",
+      "flag": "banner",
+      "subject": "ünï",
+      "value": "0.015941276350"
+    }
+  ],
+  "flags": [
+    {
+      "enabled": true,
+      "default_variant": "control",
+      "key": "checkout",
+      "variants": [
+        {
+          "key": "control",
+          "weight": 50
+        },
+        {
+          "key": "b",
+          "weight": 25
+        },
+        {
+          "key": "c",
+          "weight": 25
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "default_variant": "control",
+      "key": "pricing",
+      "rollout_pct": 0,
+      "variants": [
+        {
+          "key": "control",
+          "weight": 1
+        },
+        {
+          "key": "b",
+          "weight": 1
+        },
+        {
+          "key": "c",
+          "weight": 1
+        }
+      ],
+      "rules": [
+        {
+          "id": "pro",
+          "conditions": [
+            {
+              "attr": "trait.plan",
+              "op": "eq",
+              "value": "pro"
+            }
+          ],
+          "variant": "b"
+        },
+        {
+          "id": "vip",
+          "conditions": [
+            {
+              "attr": "audience",
+              "op": "in",
+              "value": [
+                "vip"
+              ]
+            }
+          ],
+          "variant": "c"
+        },
+        {
+          "id": "adults",
+          "conditions": [
+            {
+              "attr": "trait.age",
+              "op": "gte",
+              "value": 18
+            },
+            {
+              "attr": "trait.country",
+              "op": "not_in",
+              "value": [
+                "XX"
+              ]
+            }
+          ],
+          "rollout_pct": 100
+        },
+        {
+          "id": "beta",
+          "conditions": [
+            {
+              "attr": "trait.email",
+              "op": "contains",
+              "value": "@beta."
+            }
+          ],
+          "rollout_pct": 0
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "default_variant": "control",
+      "key": "limit",
+      "type": "number",
+      "variants": [
+        {
+          "key": "control",
+          "weight": 1,
+          "value": 10
+        },
+        {
+          "key": "b",
+          "weight": 1,
+          "value": 20
+        }
+      ],
+      "environments": [
+        "prod"
+      ],
+      "start_at": "2026-12-17T10:00:00Z",
+      "end_at": "2026-12-18T10:00:00.500+01:00"
+    },
+    {
+      "enabled": true,
+      "default_variant": "control",
+      "key": "banner",
+      "type": "json",
+      "audience": "vip",
+      "rollout_pct": 50,
+      "variants": [
+        {
+          "key": "control",
+          "weight": 0,
+          "value": {
+            "show": false
+          }
+        },
+        {
+          "key": "on",
+          "weight": 1,
+          "value": {
+            "show": true,
+            "text": "Hi"
+          }
+        }
+      ]
+    },
+    {
+      "enabled": false,
+      "default_variant": "off",
+      "key": "dark",
+      "type": "boolean",
+      "variants": [
+        {
+          "key": "off",
+          "weight": 1,
+          "value": false
+        },
+        {
+          "key": "on",
+          "weight": 1,
+          "value": true
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "default_variant": "control",
+      "key": "ops",
+      "rollout_pct": 0,
+      "variants": [
+        {
+          "key": "control",
+          "weight": 1
+        },
+        {
+          "key": "x",
+          "weight": 1
+        }
+      ],
+      "rules": [
+        {
+          "conditions": [
+            {
+              "attr": "trait.n",
+              "op": "gt",
+              "value": 4
+            },
+            {
+              "attr": "trait.n",
+              "op": "lte",
+              "value": 5
+            }
+          ],
+          "variant": "x"
+        },
+        {
+          "conditions": [
+            {
+              "attr": "trait.tags",
+              "op": "contains",
+              "value": "b"
+            }
+          ],
+          "variant": "x"
+        },
+        {
+          "conditions": [
+            {
+              "attr": "trait.missing",
+              "op": "exists"
+            }
+          ],
+          "variant": "x"
+        },
+        {
+          "conditions": [
+            {
+              "attr": "environment",
+              "op": "eq",
+              "value": "staging"
+            },
+            {
+              "attr": "subject",
+              "op": "in",
+              "value": [
+                "u7"
+              ]
+            }
+          ],
+          "variant": "x"
+        },
+        {
+          "conditions": [
+            {
+              "attr": "trait.s",
+              "op": "lt",
+              "value": "m"
+            }
+          ],
+          "variant": "x"
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "name": "split u1",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u2",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u2",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u3",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u3",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u4",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u4",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u5",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u5",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u6",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u6",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u9",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u9",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u10",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u10",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "b",
+        "value": "b",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split u11",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u11",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "b",
+        "value": "b",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split acct-42",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "acct-42",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "b",
+        "value": "b",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split ünï",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "ünï",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "c",
+        "value": "c",
+        "exposure": true
+      }
+    },
+    {
+      "name": "split 日本",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "日本",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "no consent",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "u1",
+        "personalization": false
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "no subject",
+      "flag": "checkout",
+      "ctx": {
+        "subject": "",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "rule pro",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "plan": "pro",
+          "age": 30
+        }
+      },
+      "expect": {
+        "variant": "b",
+        "value": "b",
+        "exposure": false
+      }
+    },
+    {
+      "name": "rule vip",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "c",
+        "value": "c",
+        "exposure": false
+      }
+    },
+    {
+      "name": "rule adult",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u2",
+        "personalization": true,
+        "traits": {
+          "age": 18
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": true
+      }
+    },
+    {
+      "name": "rule adult excluded country",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u2",
+        "personalization": true,
+        "traits": {
+          "age": 40,
+          "country": "XX"
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "rule beta rollout 0",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u2",
+        "personalization": true,
+        "traits": {
+          "email": "a@beta.io"
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "no rule, fallthrough 0",
+      "flag": "pricing",
+      "ctx": {
+        "subject": "u3",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "typed in window",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "environment": "prod",
+        "now": 1797501600000
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": true
+      }
+    },
+    {
+      "name": "typed before start",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "environment": "prod",
+        "now": 1797501599999
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": false
+      }
+    },
+    {
+      "name": "typed after end",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "environment": "prod",
+        "now": 1797584400500
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": false
+      }
+    },
+    {
+      "name": "typed wrong env",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "environment": "dev",
+        "now": 1797501600000
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": false
+      }
+    },
+    {
+      "name": "typed no env",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "now": 1797501600000
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": false
+      }
+    },
+    {
+      "name": "typed no clock",
+      "flag": "limit",
+      "ctx": {
+        "subject": "u3",
+        "personalization": true,
+        "environment": "prod"
+      },
+      "expect": {
+        "variant": "control",
+        "value": 10,
+        "exposure": true
+      }
+    },
+    {
+      "name": "json vip u1",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u2",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u2",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u3",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u3",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u4",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u4",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u5",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u5",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u6",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u6",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u9",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u9",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip u10",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u10",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "json vip acct-42",
+      "flag": "banner",
+      "ctx": {
+        "subject": "acct-42",
+        "personalization": true,
+        "segments": [
+          "vip"
+        ]
+      },
+      "expect": {
+        "variant": "on",
+        "value": {
+          "show": true,
+          "text": "Hi"
+        },
+        "exposure": true
+      }
+    },
+    {
+      "name": "json not vip",
+      "flag": "banner",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "control",
+        "value": {
+          "show": false
+        },
+        "exposure": false
+      }
+    },
+    {
+      "name": "bool disabled",
+      "flag": "dark",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true
+      },
+      "expect": {
+        "variant": "off",
+        "value": false,
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops numeric range",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "n": 5
+        }
+      },
+      "expect": {
+        "variant": "x",
+        "value": "x",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops numeric out",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "n": 6
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops cross type",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "n": "5"
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops array contains",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        }
+      },
+      "expect": {
+        "variant": "x",
+        "value": "x",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops exists null",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "missing": null
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops exists",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "missing": 0
+        }
+      },
+      "expect": {
+        "variant": "x",
+        "value": "x",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops env and subject",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u7",
+        "personalization": true,
+        "environment": "staging"
+      },
+      "expect": {
+        "variant": "x",
+        "value": "x",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops env wrong subject",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u8",
+        "personalization": true,
+        "environment": "staging"
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops string lt",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "s": "apple"
+        }
+      },
+      "expect": {
+        "variant": "x",
+        "value": "x",
+        "exposure": false
+      }
+    },
+    {
+      "name": "ops string not lt",
+      "flag": "ops",
+      "ctx": {
+        "subject": "u1",
+        "personalization": true,
+        "traits": {
+          "s": "zebra"
+        }
+      },
+      "expect": {
+        "variant": "control",
+        "value": "control",
+        "exposure": false
+      }
+    }
+  ]
+}
