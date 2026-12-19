@@ -31,6 +31,7 @@ SEGMENT_MEMBERSHIP = "/v1/segments/{segment}/membership/{subject}"
 CONSENT = "/v1/consent/{subject}"
 STATUS = "/v1/status"
 EVENT_FATES = "/v1/events/fates"
+WHOAMI = "/v1/whoami"
 PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
 PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
 
