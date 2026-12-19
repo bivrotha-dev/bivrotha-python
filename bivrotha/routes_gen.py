@@ -35,11 +35,15 @@ APP_TOKENS = "/v1/app-tokens"
 STATUS = "/v1/status"
 EVENT_FATES = "/v1/events/fates"
 RULES = "/v1/rules"
+LIMITS = "/v1/limits"
 ALIAS_BATCH = "/v1/alias/batch"
+PREDICTION_SCORES_LOOKUP = "/v1/predictions/scores/lookup"
 WHOAMI = "/v1/whoami"
 PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
 PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
 CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
+HANDOFF_ISSUE = "/v1/handoff/issue"
+HANDOFF_REDEEM = "/v1/handoff/redeem"
 
 # Regional edge base URLs, by `region` option value.
 REGIONS = {
