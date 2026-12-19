@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import copy
 from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Iterator
 
@@ -25,7 +26,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "PlanUpgradeRequired", "evaluate_flag", "money", "normalize_contact", "read_sse"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "BatchResult", "PlanUpgradeRequired", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -43,7 +44,7 @@ def env_default(name: str) -> str | None:
 class BivrothaError(Exception):
     """Parses the API error shape {error, message, fields:[{path, rule}], requestId, docs, retryable,
     retryAfter}. `body` is kept raw; non-JSON bodies become the message. `retryable` is the body's own
-    answer; `retry_after` is the seconds to wait (None when the body names none)."""
+    answer; `retry_after` is the seconds to wait: the Retry-After header, else the body's retryAfter (None when neither)."""
 
     def __init__(self, status: int, body: str):
         try:
@@ -65,7 +66,10 @@ class BivrothaError(Exception):
 
     @property
     def retryable(self) -> bool:
-        """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx."""
+        """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx.
+        Never 429 erase_rate_limited: the hourly erase budget does not refill by retrying."""
+        if self.code == "erase_rate_limited":
+            return False
         if self._body_retryable is not None:
             return self._body_retryable
         return self.status in (0, 408, 429) or self.status >= 500
@@ -89,13 +93,15 @@ class InvalidCursor(BivrothaError):
         self.code = "invalid_cursor"
 
 
-def _http_error(status: int, body: str) -> BivrothaError:
+def _http_error(status: int, body: str, retry_after: str | None = None) -> BivrothaError:
     """The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden)."""
     e = BivrothaError(status, body)
     if e.code == "plan_upgrade_required":
         return PlanUpgradeRequired(status, body)
     if status == 400 and any(f.get("rule") == "invalid_cursor" for f in e.fields):
         return InvalidCursor(status, body)
+    if retry_after and retry_after.strip().isdigit():
+        e.retry_after = int(retry_after)
     return e
 
 
@@ -158,6 +164,52 @@ def money(amount: float | int | str, currency: str) -> dict[str, str]:
     return {"amount": a, "currency": c}
 
 
+def event_id_from(namespace: str, *parts: str) -> str:
+    """A deterministic event id (EV-18): a UUIDv5 whose namespace is UUIDv5(DNS namespace, namespace)
+    and whose name is the parts joined with U+001F, as UTF-8. Use the ids of the fact itself as the
+    parts (event_id_from("orders", "shop-1", "o-1")) so every system that reports the fact derives
+    the same id and the repeats come back `duplicate`. Parts must not contain U+001F."""
+    if not isinstance(namespace, str) or namespace == "":
+        raise TypeError("event_id_from: namespace must be a non-empty string")
+    if not all(isinstance(p, str) for p in parts):
+        raise TypeError("event_id_from: parts must be strings")
+    return str(uuid.uuid5(uuid.uuid5(uuid.NAMESPACE_DNS, namespace), "\x1f".join(parts)))
+
+
+_TRACEPARENT = re.compile(r"[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
+
+
+def valid_traceparent(v: Any) -> str | None:
+    """The value when it is valid W3C trace context (DX-107: lowercase hex, version not ff, trace and
+    parent ids not all zero), else None. The edge drops an invalid one, so the SDK never sends it."""
+    m = _TRACEPARENT.fullmatch(v) if isinstance(v, str) else None
+    if not m or v.startswith("ff-") or not m[1].strip("0") or not m[2].strip("0"):
+        return None
+    return v
+
+
+class BatchResult(int):
+    """What batch returns: the number of events sent (it is an int), plus the edge's receipt.
+    `replayed`: every event was a duplicate, i.e. a retry of a request that already landed.
+    `payload_mismatches`: duplicates whose body differs from the first one. `receipt` is the raw
+    202 body (None when nothing was sent or the send waits in the offline outbox); `events` its
+    per-event receipts, where a duplicate carries payloadMatches, duplicateOf and firstReceivedAt."""
+
+    receipt: dict | None
+    replayed: bool
+    payload_mismatches: int
+    events: list
+
+    def __new__(cls, sent: int, receipt: Any = None):
+        self = super().__new__(cls, sent)
+        self.receipt = receipt if isinstance(receipt, dict) else None
+        r = self.receipt or {}
+        self.replayed = bool(r.get("replayed"))
+        self.payload_mismatches = int(r.get("payloadMismatches") or 0)
+        self.events = list(r.get("events") or [])
+        return self
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
@@ -171,14 +223,18 @@ def _uuid7() -> str:
 
 
 def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: str,
-              identifiers: list | None = None) -> Envelope:
-    """Proto-JSON event.v1.Envelope. The scoped id falls back to account/anonymous id, then a fresh one."""
-    scoped = subject.get("propertyIdScoped") or subject.get("anonymousId") or subject.get("accountId") or event_id
-    wire: Subject = {"propertyIdScoped": scoped}
+              identifiers: list | None = None, traceparent: str | None = None) -> Envelope:
+    """Proto-JSON event.v1.Envelope. The anonymous id is sent only when there is one: with accountId alone
+    the edge stores the event under the account, and an event id never stands in for a subject."""
+    scoped = subject.get("propertyIdScoped") or subject.get("anonymousId")
+    wire: Subject = {}
+    if scoped:
+        wire["propertyIdScoped"] = scoped
     if subject.get("accountId"):
         wire["accountId"] = subject["accountId"]
     if identifiers:
         wire["identifiers"] = identifiers
+    tp = valid_traceparent(traceparent)
     return {
         "eventId": event_id,
         "eventName": event,
@@ -188,6 +244,7 @@ def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: st
         "purposes": [PURPOSES.get(purpose, purpose)],
         "attributes": props,
         "provenance": {"sdk": "bivrotha-py", "sdkVersion": SDK_VERSION},
+        **({"traceparent": tp} if tp else {}),
     }
 
 
@@ -260,6 +317,7 @@ class Bivrotha:
         # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
         self._outbox = os.path.join(offline_dir, "bivrotha-outbox.jsonl") if offline_dir else None
         self._outbox_lock = threading.Lock()
+        self._tl = threading.local()  # Retry-After of the last failed response, per thread
 
     def set_consent(self, purposes: Iterable[str]) -> None:
         self._consent = frozenset(purposes)
@@ -272,6 +330,7 @@ class Bivrotha:
             with self._open(req, timeout=self._timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
+            self._tl.retry_after = e.headers.get("retry-after") if e.headers else None
             return e.code, e.read()
 
     def _request_etag(self, req: urllib.request.Request) -> tuple[int, bytes, str]:
@@ -321,40 +380,63 @@ class Bivrotha:
                 if self._api_version:
                     headers["api-version"] = self._api_version
                 req = urllib.request.Request(path if path.startswith("https://") or path.startswith("http://") else self._base + path, data=data, method=method, headers=headers)
+                self._tl.retry_after = None
                 status, raw = self._request(req)
             except (urllib.error.URLError, OSError):
                 if last:
                     raise
-                status, raw = 0, b""
+                status, raw, wait = 0, b"", 0.0
             else:
                 if status < 300:
                     return json.loads(raw) if raw and status != 204 else None
-                err = _http_error(status, raw.decode(errors="replace"))
+                err = _http_error(status, raw.decode(errors="replace"), getattr(self._tl, "retry_after", None))
                 if not err.retryable or last:
                     raise err
                 wait = err.retry_after or 0
             self._sleep(max(wait, random.random() * min(5.0, 0.1 * 2**attempt)))
 
+    #: The incoming request's traceparent, set by for_request; attached to every event tracked through it.
+    _request_traceparent: str | None = None
+
+    def for_request(self, traceparent: str | None) -> "Bivrotha":
+        """A view of this client for one incoming request (DX-107): pass the request's `traceparent`
+        header and every event tracked through the returned client carries it (a per-event
+        `traceparent` wins; an invalid header is ignored). Shares consent, token and connection."""
+        c = copy.copy(self)
+        c._request_traceparent = valid_traceparent(traceparent) or self._request_traceparent
+        return c
+
     def track(self, event: str, props: dict | None = None, subject: dict | None = None,
-              purpose: str = DEFAULT_PURPOSE) -> bool:
-        """Returns False (and sends nothing) when the purpose is not consented. The key is reused across retries."""
+              purpose: str = DEFAULT_PURPOSE, traceparent: str | None = None) -> bool:
+        """Returns False (and sends nothing) when the purpose is not consented. The key is reused across retries.
+        `traceparent`: W3C trace context sent as the event's `traceparent` when valid (else the
+        request's, see for_request); an invalid value is not sent, the event still is."""
         if not self._allowed(purpose):
             return False
         eid = _uuid7()
-        self._deliver(routes.EVENTS, _envelope(eid, event, props or {}, subject or {}, purpose), eid)
+        self._deliver(routes.EVENTS, _envelope(eid, event, props or {}, subject or {}, purpose,
+                                               traceparent=valid_traceparent(traceparent) or self._request_traceparent), eid)
         return True
 
-    def batch(self, events: list[dict]) -> int:
-        """Each item: event, props?, subject?, purpose?. Returns the number sent."""
+    def batch(self, events: list[dict], defaults=None, atomic: bool = False) -> BatchResult:
+        """Each item: event, props?, subject?, purpose?, traceparent?. Returns how many were sent
+        (an int), with `replayed` and `payload_mismatches` of the receipt on it.
+        `defaults`: fields the events share, sent once and applied by the edge to each event that
+        lacks them (EV-20): subject, purposes, context, sentAt, consentRef, provenance, test.
+        `atomic`: all or nothing (?atomic=1): one rejected event fails the call and nothing is stored."""
         items = [
             _envelope(_uuid7(), e["event"], e.get("props") or {}, e.get("subject") or {},
-                      e.get("purpose") or DEFAULT_PURPOSE)
+                      e.get("purpose") or DEFAULT_PURPOSE,
+                      traceparent=valid_traceparent(e.get("traceparent")) or self._request_traceparent)
             for e in events
             if self._allowed(e.get("purpose") or DEFAULT_PURPOSE)
         ]
+        receipt = None
         if items:
-            self._deliver(routes.BATCH, {"events": items}, str(uuid.uuid4()))
-        return len(items)
+            receipt = self._deliver(routes.BATCH + ("?atomic=1" if atomic else ""),
+                                    {"events": items, **({"defaults": defaults} if defaults else {})},
+                                    str(uuid.uuid4()))
+        return BatchResult(len(items), receipt)
 
     def identify(self, account_id: str | None = None, anonymous_id: str | None = None,
                  contact: dict | None = None, traits: dict | None = None,
@@ -379,7 +461,20 @@ class Bivrotha:
             body["erase"] = True
         return self._send("POST", routes.CONSENT_REVOKE, body, str(uuid.uuid4()))
 
-    def _deliver(self, path: str, body: Any, idem: str) -> None:
+    def consent_get(self, subject: str) -> dict:
+        """Stored consent of the person the subject belongs to (all linked ids): {subject, ids, found,
+        purposes, denied, answers, receipts}."""
+        return self._send("GET", routes.CONSENT.replace("{subject}", urllib.parse.quote(subject, safe="")))
+
+    def get_tombstone(self, subject: str, org: str | None = None) -> dict:
+        """GET /consent/tombstones: the erase tombstone of a subject (active or lifted)."""
+        return self._send("GET", self._mgmt("/consent/tombstones", {"subject": subject}, org))
+
+    def lift_tombstone(self, subject: str, reason: str, org: str | None = None) -> dict:
+        """DELETE /consent/tombstones: lifts the tombstone; the reason is kept in the audit log."""
+        return self._send("DELETE", self._mgmt("/consent/tombstones", {"subject": subject}, org), {"reason": reason})
+
+    def _deliver(self, path: str, body: Any, idem: str) -> Any:
         """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
         raised (the idempotency key travels with it, so a replay never double-counts)."""
         try:
@@ -389,9 +484,10 @@ class Bivrotha:
                 raise
             with self._outbox_lock, open(self._outbox, "a", encoding="utf-8") as f:
                 f.write(json.dumps({"path": path, "body": body, "idem": idem}) + "\n")
-            return
+            return None
         self._note_receipt(receipt)
         self.flush_offline()
+        return receipt
 
     #: Warnings of the last 202 receipt: [{eventId, path, rule}]. rule "no_stored_consent" means the
     #: subject has no stored consent, so the engine drops the event's purposes (except security).
@@ -454,7 +550,7 @@ class Bivrotha:
             raise
 
     def alias(self, anonymous_id: str, account_id: str,
-              purpose: str = DEFAULT_PURPOSE) -> dict | None:
+              purpose: str = "personalization") -> dict | None:
         """Joins an anonymous id to an account at login (ID-2) and says what happened:
         {profileId, merged, accountWasKnown, eventsMoved}. None without consent.
         A shared-device clash raises BivrothaError 409 identity_conflict."""
@@ -462,6 +558,32 @@ class Bivrotha:
             return None
         return self._send("POST", routes.ALIAS,
                           {"anonymousId": anonymous_id, "accountId": account_id})
+
+    def alias_batch(self, pairs: list[dict], dry_run: bool = False,
+                    purpose: str = "personalization") -> dict | None:
+        """Joins many anonymous ids to accounts (POST /v1/alias/batch), 1000 pairs per request: longer
+        lists are sent in chunks and the answers joined, `index` counting over the whole list. Each
+        pair ({anonymousId, accountId, observedAt?}; observedAt a datetime or RFC 3339 string, not in
+        the future) is answered on its own, so a conflict in one never fails the others. With
+        dry_run nothing is changed and each row says what would happen. Returns {results, counts,
+        dryRun}; None without personalization consent (nothing is sent), like alias."""
+        if not self._allowed(purpose):
+            return None
+        out: dict = {"results": [], "dryRun": dry_run,
+                     "counts": dict.fromkeys(("merged", "linked", "noop", "denied", "conflict", "frozen", "invalid"), 0)}
+        for i in range(0, len(pairs), 1000):
+            wire = []
+            for p in pairs[i:i + 1000]:
+                w = {"anonymousId": p["anonymousId"], "accountId": p["accountId"]}
+                if p.get("observedAt") is not None:
+                    at = p["observedAt"]
+                    w["observedAt"] = at.isoformat() if isinstance(at, datetime) else at
+                wire.append(w)
+            r = self._send("POST", routes.ALIAS_BATCH, {"pairs": wire, **({"dryRun": True} if dry_run else {})}) or {}
+            out["results"] += [{**x, "index": x["index"] + i} for x in r.get("results") or []]
+            for k, n in (r.get("counts") or {}).items():
+                out["counts"][k] = out["counts"].get(k, 0) + n
+        return out
 
     def event_fate(self, event_id: str) -> dict:
         """Did it arrive: {event: {id, status, reason?, ...}} (accepted, quarantined, dropped)."""
@@ -484,6 +606,11 @@ class Bivrotha:
             if not page.get("nextCursor"):
                 return
             q["cursor"] = page["nextCursor"]
+
+    @property
+    def jobs(self) -> "Jobs":
+        """Management jobs: list, get, cancel, wait."""
+        return Jobs(self)
 
     @property
     def aspects(self) -> "Aspects":
@@ -865,3 +992,37 @@ class Aspects:
 
     def clear_override(self, key: str, org: str | None = None) -> None:
         self._c._send("DELETE", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override", org=org))
+
+
+class Jobs:
+    """Long-running management operations (imports, exports, bulk requests): /jobs."""
+
+    def __init__(self, client: Bivrotha):
+        self._c = client
+
+    def list(self, kind: str | None = None, status: str | None = None, limit: int | None = None,
+             cursor: str | None = None, org: str | None = None) -> dict:
+        """One page, newest first: {items, total, nextCursor}; pass nextCursor back as cursor."""
+        return self._c._send("GET", self._c._mgmt("/jobs", {
+            "kind": kind, "status": status, "limit": limit, "cursor": cursor}, org))
+
+    def get(self, id: str, org: str | None = None) -> dict:
+        return self._c._send("GET", self._c._mgmt("/jobs/" + urllib.parse.quote(id, safe=""), org=org))
+
+    def cancel(self, id: str, org: str | None = None) -> dict:
+        """Cancels a queued or running job; 409 conflict when it has already ended."""
+        return self._c._send("POST", self._c._mgmt(f"/jobs/{urllib.parse.quote(id, safe='')}/cancel", org=org))
+
+    def wait(self, id: str, timeout_ms: int = 300_000, interval_ms: int = 2000, org: str | None = None) -> dict:
+        """Polls until the job has ended and returns it (succeeded, failed or cancelled: check
+        status). Raises BivrothaError code job_wait_timeout (status 0) after timeout_ms; the job keeps running."""
+        until = time.monotonic() + timeout_ms / 1000
+        while True:
+            job = self.get(id, org)
+            if job["status"] not in ("queued", "running"):
+                return job
+            left = until - time.monotonic()
+            if left <= 0:
+                raise BivrothaError(0, json.dumps({"error": "job_wait_timeout",
+                                                   "message": f"job {id} is still {job['status']}"}))
+            self._c._sleep(min(interval_ms / 1000, left))

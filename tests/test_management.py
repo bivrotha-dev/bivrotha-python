@@ -8,7 +8,8 @@ import bivrotha
 
 _FIX = next(p for p in (pathlib.Path(__file__).parents[1] / "testdata/conformance.json",
                         pathlib.Path(__file__).parents[2] / "conformance.json") if p.exists())
-CASES = json.loads(_FIX.read_text())["management"]["cases"]
+_DOC = json.loads(_FIX.read_text())
+CASES = _DOC["management"]["cases"] + _DOC["jobs"]["cases"]
 
 
 def run(cl, call):
@@ -30,6 +31,16 @@ def run(cl, call):
         return out
     if op == "billing":
         return cl.billing()
+    if op == "tombstone.get":
+        return cl.get_tombstone(call["subject"])
+    if op == "tombstone.lift":
+        return cl.lift_tombstone(call["subject"], call["reason"])
+    if op.startswith("jobs."):
+        j = cl.jobs
+        return {"jobs.list": lambda: j.list(**{k: call.get(k) for k in ("kind", "status", "limit", "cursor")}),
+                "jobs.get": lambda: j.get(call["id"]),
+                "jobs.cancel": lambda: j.cancel(call["id"]),
+                "jobs.wait": lambda: j.wait(call["id"], interval_ms=call.get("intervalMs", 2000))}[op]()
     return cl.install_vocabulary(call.get("version", "v1"), call.get("merge", False))
 
 
@@ -42,7 +53,7 @@ def test_management_conformance(c):
         x = next(ex)
         u = urllib.parse.urlsplit(req.full_url)
         assert (req.get_method(), u.netloc, u.path) == (x["request"]["method"], "app", x["request"]["path"])
-        assert dict(urllib.parse.parse_qsl(u.query)) == x["request"]["query"]
+        assert dict(urllib.parse.parse_qsl(u.query)) == x["request"].get("query", {})
         if "body" in x["request"]:
             assert json.loads(req.data) == x["request"]["body"]
         return x["status"], b"" if x["response"] is None else json.dumps(x["response"]).encode()
@@ -108,3 +119,11 @@ def test_api_version_is_sent_as_a_header_only_when_set():
                                api_version=pin, sleep=lambda s: None)
         cl._send("GET", "/v1/status")
     assert seen == ["2026-12-19", None]
+
+
+def test_jobs_wait_times_out_with_job_wait_timeout():
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token", sleep=lambda s: None)
+    cl._request = lambda req: (200, b'{"id": "j1", "status": "running"}')
+    with pytest.raises(bivrotha.BivrothaError) as e:
+        cl.jobs.wait("j1", timeout_ms=5, interval_ms=1)
+    assert (e.value.status, e.value.code) == (0, "job_wait_timeout")

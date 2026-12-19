@@ -4,9 +4,26 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [Unreleased]
 
+### Added
+
+- `event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); same ids in every SDK.
+- `alias_batch(pairs, dry_run=False)`: `POST /v1/alias/batch`, 1000 pairs per request, per-pair status, `observedAt`; needs personalization consent like `alias`.
+- `batch(events, defaults=None, atomic=False)`: fields shared by the batch are sent once in `defaults` (EV-20); `atomic` sends `?atomic=1`.
+- `batch` returns a `BatchResult` (still an int, the number sent) with `replayed`, `payload_mismatches`, `receipt` and `events` (a duplicate carries `payloadMatches`, `duplicateOf`, `firstReceivedAt`).
+- W3C trace context (DX-107): `track(..., traceparent=)`, a per-item `traceparent` in `batch`, `for_request(header)` for a request's header, and `valid_traceparent()`. An invalid value is not sent.
+- `bv.jobs` (`list`, `get`, `cancel`, `wait`): management jobs; `wait` raises `job_wait_timeout`.
+- `consent_get(subject)`: stored consent of the person the subject belongs to.
+- `get_tombstone` and `lift_tombstone` (with a reason).
+- `BivrothaError.retry_after` (seconds): a 429 `erase_rate_limited` is raised at once, not retried.
+
 ### Changed
 
 - Warns once when the `api_key` does not start with `bvk_` (`expected a bvk_ secret key`). The key is never printed.
+
+### Fixed
+
+- `alias` checks personalization consent by default (it checked analytics), as the other server SDKs do.
+- A subject with only an `accountId` is sent as `{accountId}`; no event id stands in for an anonymous id.
 
 ## [0.4.2] - 2026-12-19
 
@@ -35,7 +52,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
   `feature`) and `InvalidCursor` (`code == "invalid_cursor"`). A 403 keeps its code
   (`server_only`, `forbidden`), lookalike calls included.
 - `recommend` documents `candidates` with attributes and the response's `removed`.
-
 - Lookalikes: `lookalike(context, options)` (`POST /v1/lookalike`) and `lookalikeScore(seed)`
   (`POST /v1/lookalike/score`). Answers are aggregates over at least 50 neighbours; see
   docs/lookalikes.md. Scoring a known user (`accountId`/`userId`) needs a server secret key.
@@ -46,7 +62,6 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `Bivrotha()` reads `BIVROTHA_EDGE_URL`, `BIVROTHA_API_KEY` and `BIVROTHA_PROPERTY_ID` when
   unset (`NET_*` still work); `env_default(name)` exposes the shared variables.
-
 - `profile` (include, keys, explain), `alias` (merge result), `event_fate` and `recent_events`.
 - `features` sends `keys=` (globs such as `interest.*` work); the edge still reads `names=`.
 - Flags stay current through `GET /v1/flags/stream` (`flags_mode="stream"`, the default; `close()` stops it); `"poll"` re-reads with the ETag. `revoke()`, and an offline outbox (`offline_dir`, `flush_offline()`).

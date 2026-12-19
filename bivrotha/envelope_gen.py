@@ -24,6 +24,7 @@ class App(TypedDict, total=False):
     version: str
     build: str
     namespace: str
+    installSource: str
 
 
 class Os(TypedDict, total=False):
@@ -41,6 +42,7 @@ class Screen(TypedDict, total=False):
     width: int
     height: int
     density: float
+    name: str
 
 
 class Campaign(TypedDict, total=False):
@@ -55,6 +57,7 @@ class Network(TypedDict, total=False):
     wifi: bool
     cellular: bool
     carrier: str
+    type: str
 
 
 class Context(TypedDict, total=False):
@@ -98,6 +101,8 @@ class Provenance(TypedDict, total=False):
     sourceId: str
     importId: str
     credential: str
+    late: bool
+    lagSeconds: int
 
 
 class Party(TypedDict, total=False):
@@ -158,3 +163,4 @@ class Envelope(TypedDict, total=False):
     trace: Trace
     traitMeta: dict[str, Any]
     nonProd: bool
+    sentName: str
