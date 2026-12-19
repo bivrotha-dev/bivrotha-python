@@ -158,3 +158,4 @@ class Envelope(TypedDict, total=False):
     trace: Trace
     traitMeta: dict[str, Any]
     nonProd: bool
+    sentName: str
