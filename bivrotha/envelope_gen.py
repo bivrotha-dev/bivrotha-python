@@ -9,11 +9,52 @@ class Subject(TypedDict, total=False):
     propertyIdScoped: str
     accountId: str
     identifiers: list[Identifier]
+    external: bool
 
 
 class Identifier(TypedDict, total=False):
     kind: str
     value: str
+    verified: bool
+    namespace: str
+
+
+class App(TypedDict, total=False):
+    name: str
+    version: str
+    build: str
+    namespace: str
+
+
+class Os(TypedDict, total=False):
+    name: str
+    version: str
+
+
+class Device(TypedDict, total=False):
+    model: str
+    manufacturer: str
+    type: str
+
+
+class Screen(TypedDict, total=False):
+    width: int
+    height: int
+    density: float
+
+
+class Campaign(TypedDict, total=False):
+    source: str
+    medium: str
+    name: str
+    term: str
+    content: str
+
+
+class Network(TypedDict, total=False):
+    wifi: bool
+    cellular: bool
+    carrier: str
 
 
 class Context(TypedDict, total=False):
@@ -23,6 +64,21 @@ class Context(TypedDict, total=False):
     locale: str
     timezone: str
     ip: str
+    surface: str
+    country: str
+    subdivision: str
+    gpc: bool
+    app: App
+    os: Os
+    device: Device
+    screen: Screen
+    campaign: Campaign
+    network: Network
+    sessionId: str
+    role: str
+    forSelf: bool
+    recipient: str
+    wearer: str
 
 
 class Intrinsic(TypedDict, total=False):
@@ -38,6 +94,36 @@ class Provenance(TypedDict, total=False):
     sdk: str
     sdkVersion: str
     upstreamSource: str
+    source: str
+    sourceId: str
+    importId: str
+    credential: str
+
+
+class Party(TypedDict, total=False):
+    role: str
+    subject: Subject
+    groupId: str
+
+
+class Actor(TypedDict, total=False):
+    kind: str
+    id: str
+    onBehalfOf: str
+
+
+class ConsentDecision(TypedDict, total=False):
+    lane: str
+    region: str
+    jurisdiction: str
+    granted: list[str]
+    denied: list[str]
+    basis: str
+
+
+class Trace(TypedDict, total=False):
+    requestId: str
+    traceparent: str
 
 
 class Envelope(TypedDict, total=False):
@@ -50,9 +136,25 @@ class Envelope(TypedDict, total=False):
     propertyId: str
     subject: Subject
     consentRef: str
-    purposes: list[string]
+    purposes: list[str]
     context: Context
     intrinsic: Intrinsic
     attributes: dict[str, Any]
     sharing: Any
     provenance: Provenance
+    groupId: str
+    parties: list[Party]
+    actor: Actor
+    revision: int
+    effects: str
+    excludeFrom: list[str]
+    interactive: bool
+    consent: ConsentDecision
+    sampleRate: float
+    policyVersion: int
+    groups: dict[str, str]
+    seq: int
+    test: bool
+    trace: Trace
+    traitMeta: dict[str, Any]
+    nonProd: bool

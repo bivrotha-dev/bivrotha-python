@@ -10,28 +10,57 @@ const read = (p) => readFileSync(join(root, p), "utf8");
 const strip = (s) => s.replace(/\/\/.*$/gm, "");
 const camel = (s) => s.replace(/_(\w)/g, (_, c) => c.toUpperCase());
 const pascal = (s) => camel(s).replace(/^\w/, (c) => c.toUpperCase());
-const WANT = ["Subject", "Identifier", "Context", "Intrinsic", "Provenance", "Envelope"];
+const WANT = [
+  "Subject",
+  "Identifier",
+  "App",
+  "Os",
+  "Device",
+  "Screen",
+  "Campaign",
+  "Network",
+  "Context",
+  "Intrinsic",
+  "Provenance",
+  "Party",
+  "Actor",
+  "ConsentDecision",
+  "Trace",
+  "Envelope",
+];
+
+const FIELD = /^\s*(repeated |optional )?(map<\w+, ?\w+>|[\w.]+) (\w+) = \d+;/gm;
 
 const src = strip(read("proto/bivrotha/event/v1/event.proto"));
 const msgs = {};
 for (const m of src.matchAll(/^message (\w+) \{([^}]*)\}/gm)) {
   if (!WANT.includes(m[1])) continue;
-  msgs[m[1]] = [...m[2].matchAll(/^\s*(repeated )?([\w.]+) (\w+) = \d+;/gm)].map((f) => ({
-    rep: !!f[1],
-    type: f[2],
+  msgs[m[1]] = [...m[2].matchAll(FIELD)].map((f) => ({
+    rep: f[1] === "repeated ",
+    opt: f[1] === "optional ", // unset differs from the zero value
+    type: f[2].replace(/\s/g, ""),
     name: camel(f[3]),
   }));
 }
-const purposes = [
-  ...strip(read("proto/bivrotha/common/v1/common.proto")).matchAll(
-    /PURPOSE_(?!UNSPECIFIED)(\w+) = \d+;/g,
-  ),
-].map((m) => m[1]);
+// A purpose is offered by the SDKs once the edge accepts it: the proto enum may hold numbers that
+// are reserved for a feature that has not shipped, and the edge refuses those names until its
+// vocabulary (network/internal/purpose/purpose.go, the first const block) lists them.
+const vocab = read("network/internal/purpose/purpose.go").match(/const \(([^)]*)\)/)[1];
+const accepted = new Set([...vocab.matchAll(/= "(\w+)"/g)].map((m) => m[1].toUpperCase()));
+const declared = strip(read("proto/bivrotha/common/v1/common.proto")).matchAll(
+  /PURPOSE_(?!UNSPECIFIED)(\w+) = \d+;/g,
+);
+const purposes = [...declared].map((m) => m[1]).filter((p) => accepted.has(p));
 
 const PY = {
   string: "str",
   bool: "bool",
   uint32: "int",
+  int64: "int",
+  double: "float",
+  Effects: "str", // all | profile_only | none
+  "map<string,string>": "dict[str, str]",
+  "bivrotha.common.v1.Purpose": "str",
   "google.protobuf.Timestamp": "str",
   "google.protobuf.Struct": "dict[str, Any]",
 };
@@ -39,11 +68,16 @@ const GO = {
   string: "string",
   bool: "bool",
   uint32: "uint32",
+  int64: "int64",
+  double: "float64",
+  Effects: "string", // all | profile_only | none
+  "map<string,string>": "map[string]string",
+  "bivrotha.common.v1.Purpose": "string",
   "google.protobuf.Timestamp": "string",
   "google.protobuf.Struct": "map[string]any",
 };
 const ty = (t, rep, table, any, list) => {
-  const base = msgs[t] ? t : t.endsWith(".Purpose") ? "string" : (table[t] ?? any);
+  const base = msgs[t] ? t : (table[t] ?? any);
   return rep ? list(base) : base;
 };
 
@@ -70,6 +104,7 @@ ${WANT.map(
       .map((f) => {
         let t = ty(f.type, f.rep, GO, "any", (b) => `[]${b}`);
         if (msgs[f.type]) t = f.rep ? `[]Wire${f.type}` : `*Wire${f.type}`;
+        if (f.opt) t = `*${t}`;
         return `\t${pascal(f.name)} ${t} \`json:"${f.name},omitempty"\``;
       })
       .join("\n")}\n}\n`,
