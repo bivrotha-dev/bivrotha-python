@@ -178,7 +178,7 @@ def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: st
         "subject": wire,
         "purposes": [PURPOSES.get(purpose, purpose)],
         "attributes": props,
-        "provenance": {"sdk": "bivrotha-py", "sdkVersion": "0.3.0"},
+        "provenance": {"sdk": "bivrotha-py", "sdkVersion": "0.4.0"},
     }
 
 
