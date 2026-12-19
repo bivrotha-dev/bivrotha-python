@@ -11,3 +11,23 @@ def test_parses_api_error_shape():
 def test_non_json_body_is_the_message():
     e = BivrothaError(503, "upstream down")
     assert (e.code, e.message, e.retryable) == ("http_503", "upstream down", True)
+
+
+def test_sends_sdk_user_agent():
+    import bivrotha
+    seen = {}
+
+    class R:
+        status = 200
+        headers = {}
+        def read(self): return b"{}"
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def opener(req, timeout=None):
+        seen["ua"] = req.get_header("User-agent")
+        return R()
+
+    c = bivrotha.Bivrotha(base_url="https://x.test", api_key="k", property_id="p", opener=opener)
+    c.lookalike_score("best_customers", context={"country": "US"})
+    assert seen["ua"] == f"bivrotha-python/{bivrotha.SDK_VERSION}"

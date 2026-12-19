@@ -1,6 +1,6 @@
 [project]
 name = "bivrotha"
-version = "0.4.0"
+version = "0.4.1"
 description = "Bivrotha server SDK"
 requires-python = ">=3.10"
 dependencies = []

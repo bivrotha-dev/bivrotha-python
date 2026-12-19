@@ -20,6 +20,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Iterator
 
 from . import routes_gen as routes
+
+SDK_VERSION = "0.4.1"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
@@ -178,7 +180,7 @@ def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: st
         "subject": wire,
         "purposes": [PURPOSES.get(purpose, purpose)],
         "attributes": props,
-        "provenance": {"sdk": "bivrotha-py", "sdkVersion": "0.4.0"},
+        "provenance": {"sdk": "bivrotha-py", "sdkVersion": SDK_VERSION},
     }
 
 
@@ -216,6 +218,14 @@ class Bivrotha:
         self._property = property_id  # set: api_key is a property secret sent as X-Bivrotha-* headers
         self._retries, self._timeout, self._sleep = max_retries, timeout, sleep
         self._open = opener or urllib.request.urlopen
+        raw_open = self._open
+
+        def _open_with_ua(req, **kw):  # Cloudflare blocks the default Python-urllib user agent (error 1010)
+            if not req.has_header("User-agent"):
+                req.add_header("User-agent", f"bivrotha-python/{SDK_VERSION}")
+            return raw_open(req, **kw)
+
+        self._open = _open_with_ua
         self._jwt: tuple[str, float] | None = None
         self._consent: frozenset[str] | None = None  # None = unset = denied
         # Flags ruleset v2, fetched once and re-read every flags_ttl seconds (evaluated in-process).
