@@ -387,6 +387,8 @@ class Bivrotha:
 
     #: Warnings of the last 202 receipt: [{eventId, path, rule}]. rule "no_stored_consent" means the
     #: subject has no stored consent, so the engine drops the event's purposes (except security).
+    #: rule "name_normalised" means the edge stored the event under its normalised name
+    #: ("Order Completed" -> order_completed); the name you sent is in attributes.$original_name.
     warnings: list = []
 
     def _note_receipt(self, receipt: Any) -> None:
