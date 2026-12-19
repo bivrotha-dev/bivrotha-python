@@ -41,8 +41,9 @@ def env_default(name: str) -> str | None:
 
 
 class BivrothaError(Exception):
-    """Parses the API error shape {error, message, fields:[{path, rule}], requestId, docs}.
-    `body` is kept raw; non-JSON bodies become the message."""
+    """Parses the API error shape {error, message, fields:[{path, rule}], requestId, docs, retryable,
+    retryAfter}. `body` is kept raw; non-JSON bodies become the message. `retryable` is the body's own
+    answer; `retry_after` is the seconds to wait (None when the body names none)."""
 
     def __init__(self, status: int, body: str):
         try:
@@ -57,10 +58,16 @@ class BivrothaError(Exception):
         self.fields = [f for f in j.get("fields") or [] if isinstance(f, dict) and "path" in f]
         self.request_id = j.get("requestId")
         self.docs = j.get("docs")
+        self._body_retryable = j["retryable"] if isinstance(j.get("retryable"), bool) else None
+        wait = j.get("retryAfter")
+        self.retry_after = wait if isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0 else None
         super().__init__(f"bivrotha: http {status} {self.code}: {self.message}")
 
     @property
     def retryable(self) -> bool:
+        """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx."""
+        if self._body_retryable is not None:
+            return self._body_retryable
         return self.status in (0, 408, 429) or self.status >= 500
 
 
@@ -289,6 +296,7 @@ class Bivrotha:
     def _send(self, method: str, path: str, body: Any = None, idem: str | None = None) -> Any:
         for attempt in range(self._retries + 1):
             last = attempt >= self._retries
+            wait = 0
             try:
                 headers = (
                     {"x-bivrotha-property": self._property, "x-bivrotha-secret": self._key}
@@ -310,9 +318,11 @@ class Bivrotha:
             else:
                 if status < 300:
                     return json.loads(raw) if raw and status != 204 else None
-                if not (status == 429 or status >= 500) or last:
-                    raise _http_error(status, raw.decode(errors="replace"))
-            self._sleep(random.random() * min(5.0, 0.1 * 2**attempt))
+                err = _http_error(status, raw.decode(errors="replace"))
+                if not err.retryable or last:
+                    raise err
+                wait = err.retry_after or 0
+            self._sleep(max(wait, random.random() * min(5.0, 0.1 * 2**attempt)))
 
     def track(self, event: str, props: dict | None = None, subject: dict | None = None,
               purpose: str = DEFAULT_PURPOSE) -> bool:
