@@ -216,6 +216,9 @@ class Bivrotha:
         property_id = property_id or env_default("PROPERTY_ID")
         if not api_key and not (client_id and client_secret):
             raise ValueError("api_key or client_id+client_secret required")
+        # Credential kind by prefix (DX-11): a server SDK takes a bvk_ secret key. Never prints the key.
+        if api_key and not api_key.startswith("bvk_"):
+            logging.getLogger("bivrotha").warning("api_key: expected a bvk_ secret key")
         self._base = base_url.rstrip("/")
         self._key, self._cid, self._secret = api_key, client_id, client_secret
         self._org = org or env_default("ORG")
