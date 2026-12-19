@@ -6,6 +6,11 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); same ids in every SDK.
+- `alias_batch(pairs, dry_run=False)`: `POST /v1/alias/batch`, 1000 pairs per request, per-pair status, `observedAt`; needs personalization consent like `alias`.
+- `batch(events, defaults=None, atomic=False)`: fields shared by the batch are sent once in `defaults` (EV-20); `atomic` sends `?atomic=1`.
+- `batch` returns a `BatchResult` (still an int, the number sent) with `replayed`, `payload_mismatches`, `receipt` and `events` (a duplicate carries `payloadMatches`, `duplicateOf`, `firstReceivedAt`).
+- W3C trace context (DX-107): `track(..., traceparent=)`, a per-item `traceparent` in `batch`, `for_request(header)` for a request's header, and `valid_traceparent()`. An invalid value is not sent.
 - `bv.jobs` (`list`, `get`, `cancel`, `wait`): management jobs; `wait` raises `job_wait_timeout`.
 - `consent_get(subject)`: stored consent of the person the subject belongs to.
 - `get_tombstone` and `lift_tombstone` (with a reason).
@@ -17,6 +22,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Fixed
 
+- `alias` checks personalization consent by default (it checked analytics), as the other server SDKs do.
 - A subject with only an `accountId` is sent as `{accountId}`; no event id stands in for an anonymous id.
 
 ## [0.4.2] - 2026-12-19

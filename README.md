@@ -32,7 +32,7 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `set_consent(purposes)`                                                                                | –                                     | replaces the granted set; unset = everything dropped                                                                                                                         |
 | `track(event, props=None, subject=None, purpose="analytics") -> bool`                                  | `POST /v1/events`                     | `False` when the purpose is not granted                                                                                                                                      |
-| `batch(events) -> int`                                                                                 | `POST /v1/batch`                      | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent                                                                                                 |
+| `batch(events, defaults=None, atomic=False) -> BatchResult`                                                                                 | `POST /v1/batch`                      | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent (an int) with `.replayed`, `.payload_mismatches`, `.events`; `defaults` = fields shared by the batch (EV-20); `atomic` = all or nothing                                                                                               |
 | `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify`                   | contact: `email`, `phone`                                                                                                                                                    |
 | `features(subject, patterns, purpose)`                                                                 | `GET /v1/profiles/{subject}/features` |                                                                                                                                                                              |
 | `flag(key, subject, segments=None, traits=None, fallback="control") -> str`                            | `GET /v1/flags` (cached)              | local evaluation of flags ruleset v2; needs `personalization`                                                                                                                |
@@ -43,6 +43,15 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `consent_get(subject)`                                                                                 | `GET /v1/consent/{subject}`           | stored consent of the person (all linked ids): `purposes`, `denied`, `answers`, `receipts`                                                                                   |
 | `flush_offline()`                                                                                      | –                                     | with `offline_dir`, transiently failed sends wait in an outbox and replay in order                                                                                           |
 | `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)`                   | `POST /v1/recommend`                  | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is                                                                                            |
+
+```python
+from bivrotha import event_id_from
+bv.track("order_placed", {"total": 42}, {"accountId": "u_1"}, traceparent="00-<trace>-<span>-01")  # valid W3C values only
+bv.for_request(request.headers.get("traceparent")).track("view")   # the request's trace on every event
+bv.batch(events, defaults={"consentRef": "cr_1"})                  # shared fields sent once
+bv.alias_batch([{"anonymousId": "s-1", "accountId": "u-1"}], dry_run=True)  # needs personalization consent
+event_id_from("orders", "shop-1", "o-1")                           # same fact, same id, in every SDK
+```
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
 idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,
