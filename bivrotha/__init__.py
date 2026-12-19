@@ -209,6 +209,7 @@ class Bivrotha:
         flags_mode: str = "stream",
         offline_dir: str | None = None,
         org: str | None = None,
+        api_version: str | None = None,
     ):
         """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
         on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
@@ -216,7 +217,11 @@ class Bivrotha:
         Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
         BIVROTHA_PROPERTY_ID (NET_* still work).
         org (default BIVROTHA_ORG) is sent as ?orgId on management calls, for tokens that reach
-        several orgs; each management method also takes org= to override it per call."""
+        several orgs; each management method also takes org= to override it per call.
+        api_version is the contract date (YYYY-MM-DD) this client was built against, sent as the
+        API-Version header on every call: it asserts a minimum and never selects behaviour (a date
+        later than the server's is refused with 400 unknown_version, an older one than the oldest
+        kept contract with version_retired)."""
         base_url = base_url or env_default("EDGE_URL") or DEFAULT_EDGE_URL
         if api_key is None and not client_id:
             api_key = env_default("API_KEY")
@@ -229,6 +234,7 @@ class Bivrotha:
         self._base = base_url.rstrip("/")
         self._key, self._cid, self._secret = api_key, client_id, client_secret
         self._org = org or env_default("ORG")
+        self._api_version = api_version
         self._property = property_id  # set: api_key is a property secret sent as X-Bivrotha-* headers
         self._retries, self._timeout, self._sleep = max_retries, timeout, sleep
         self._open = opener or urllib.request.urlopen
@@ -312,6 +318,8 @@ class Bivrotha:
                     data = json.dumps(body).encode()
                 if idem:
                     headers["idempotency-key"] = idem
+                if self._api_version:
+                    headers["api-version"] = self._api_version
                 req = urllib.request.Request(path if path.startswith("https://") or path.startswith("http://") else self._base + path, data=data, method=method, headers=headers)
                 status, raw = self._request(req)
             except (urllib.error.URLError, OSError):
@@ -694,9 +702,10 @@ class Bivrotha:
     # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
 
     def _auth_headers(self) -> dict[str, str]:
+        pin = {"api-version": self._api_version} if self._api_version else {}
         if self._property:
-            return {"x-bivrotha-property": self._property, "x-bivrotha-secret": self._key or ""}
-        return {"authorization": f"Bearer {self.token()}"}
+            return {**pin, "x-bivrotha-property": self._property, "x-bivrotha-secret": self._key or ""}
+        return {**pin, "authorization": f"Bearer {self.token()}"}
 
     def refresh_flags(self) -> dict[str, dict]:
         """Fetches the property's flag document now, conditional on the last ETag."""
