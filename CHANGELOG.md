@@ -2,6 +2,12 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Changed
+
+- Warns once when the `api_key` does not start with `bvk_` (`expected a bvk_ secret key`). The key is never printed.
+
 ## [0.4.2] - 2026-12-19
 
 ### Added

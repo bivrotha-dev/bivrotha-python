@@ -27,3 +27,12 @@ def test_client_reads_shared_variables(monkeypatch):
     assert c._key == "bvk_env" and c._property == "p_env" and c._base == DEFAULT_EDGE_URL
     monkeypatch.setenv("BIVROTHA_EDGE_URL", "https://edge.env/")
     assert Bivrotha(api_key="bvk_x")._base == "https://edge.env"
+
+
+def test_api_key_prefix_warns_once(monkeypatch, caplog):
+    _clear(monkeypatch)
+    with caplog.at_level("WARNING", logger="bivrotha"):
+        Bivrotha(api_key="bvk_x")
+        assert not caplog.records
+        Bivrotha(api_key="bvp_x")
+    assert [r.getMessage() for r in caplog.records] == ["api_key: expected a bvk_ secret key"]
