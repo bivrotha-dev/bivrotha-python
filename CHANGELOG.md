@@ -2,6 +2,14 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [0.4.2] - 2026-12-19
+
+### Added
+
+- `org` option (default `BIVROTHA_ORG`), sent as `?orgId` on management calls (aspects, paginate,
+  billing, install_vocabulary, events, refunds, catalogs), and `org=` on each of those methods to
+  override it per call. Tokens that reach several orgs need it.
+
 ## [0.4.1] - 2026-12-19
 
 ### Fixed

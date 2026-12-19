@@ -59,3 +59,31 @@ def test_management_conformance(c):
     else:
         assert run(cl, c["call"]) == c["result"]
     assert next(ex, None) is None
+
+
+def test_org_default_and_per_call_override():
+    urls = []
+
+    class R:
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"items": [], "nextCursor": null, "replaceId": "r1", "deleted": 0, "upserted": 1}'
+
+    def opener(req, timeout=None):
+        urls.append(req.full_url)
+        return R()
+
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token",
+                           opener=opener, org="o1", sleep=lambda s: None)
+    cl.billing()
+    cl.aspects.list(search="x", org="o2")
+    list(cl.paginate("/audiences", {"limit": 5}))
+    cl.catalog_upsert([{"id": str(i)} for i in range(1001)], mode="replace", org="o3")
+    assert urls[0] == "http://app/api/v1/billing?orgId=o1"
+    assert urls[1] == "http://app/api/v1/aspects?orgId=o2&search=x"
+    assert urls[2] == "http://app/api/v1/audiences?orgId=o1&limit=5"
+    assert urls[3] == "http://app/api/v1/catalogs/items/replace?orgId=o3"
+    assert urls[-1] == "http://app/api/v1/catalogs/items/replace/commit?orgId=o3"
+    assert all("orgId=o3" in u for u in urls[3:])

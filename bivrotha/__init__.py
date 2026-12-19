@@ -21,7 +21,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 from . import routes_gen as routes
 
-SDK_VERSION = "0.4.1"
+SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
@@ -201,12 +201,15 @@ class Bivrotha:
         token_url: str = DEFAULT_TOKEN_URL,
         flags_mode: str = "stream",
         offline_dir: str | None = None,
+        org: str | None = None,
     ):
         """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
         on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
         GET /v1/flags every flags_ttl seconds, conditional on the ETag.
         Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
-        BIVROTHA_PROPERTY_ID (NET_* still work)."""
+        BIVROTHA_PROPERTY_ID (NET_* still work).
+        org (default BIVROTHA_ORG) is sent as ?orgId on management calls, for tokens that reach
+        several orgs; each management method also takes org= to override it per call."""
         base_url = base_url or env_default("EDGE_URL") or DEFAULT_EDGE_URL
         if api_key is None and not client_id:
             api_key = env_default("API_KEY")
@@ -215,6 +218,7 @@ class Bivrotha:
             raise ValueError("api_key or client_id+client_secret required")
         self._base = base_url.rstrip("/")
         self._key, self._cid, self._secret = api_key, client_id, client_secret
+        self._org = org or env_default("ORG")
         self._property = property_id  # set: api_key is a property secret sent as X-Bivrotha-* headers
         self._retries, self._timeout, self._sleep = max_retries, timeout, sleep
         self._open = opener or urllib.request.urlopen
@@ -441,18 +445,18 @@ class Bivrotha:
         return self._send("GET", routes.EVENT_FATE.replace(
             "{id}", urllib.parse.quote(event_id, safe="")))
 
-    def _mgmt(self, path: str, q: dict | None = None) -> str:
+    def _mgmt(self, path: str, q: dict | None = None, org: str | None = None) -> str:
         # Admin routes live on the management app, the host the token URL points at.
         base = self._token_url.split("/api/oauth/token")[0].rstrip("/")
-        q = {k: v for k, v in (q or {}).items() if v is not None}
+        q = {k: v for k, v in {"orgId": org or self._org, **(q or {})}.items() if v is not None}
         return f"{base}/api/v1{path}" + ("?" + urllib.parse.urlencode(q) if q else "")
 
-    def paginate(self, path: str, query: dict | None = None) -> Iterator[dict]:
+    def paginate(self, path: str, query: dict | None = None, org: str | None = None) -> Iterator[dict]:
         """Every item of a management list (`/audiences`, `/aspects`, ...), fetched lazily page by page
         until nextCursor is null. The query (sort, limit, search, filter[field]) is kept; not mutated."""
         q = dict(query or {})
         while True:
-            page = self._send("GET", self._mgmt(path, q)) or {}
+            page = self._send("GET", self._mgmt(path, q, org)) or {}
             yield from next((page[k] for k in ("items", "rows", "members", "nodes") if k in page), [])
             if not page.get("nextCursor"):
                 return
@@ -463,47 +467,50 @@ class Bivrotha:
         """The aspect catalogue: list, all, get, domains, set_override, clear_override."""
         return Aspects(self)
 
-    def billing(self) -> dict:
+    def billing(self, org: str | None = None) -> dict:
         """GET /billing: plan, period, usage and devLookups {used, limit}."""
-        return self._send("GET", self._mgmt("/billing"))
+        return self._send("GET", self._mgmt("/billing", org=org))
 
-    def install_vocabulary(self, version: str = "v1", merge: bool = False) -> dict:
+    def install_vocabulary(self, version: str = "v1", merge: bool = False, org: str | None = None) -> dict:
         """POST /schemas/vocabulary: {vocabulary, events:[{eventName, status, error?}]}. merge=True also
         adds the vocabulary's missing optional fields to events the org already registered."""
         return self._send("POST", self._mgmt("/schemas/vocabulary", {
-            "version": version, "merge": "true" if merge else None}))
+            "version": version, "merge": "true" if merge else None}, org))
 
     def delete_events(self, subject: str | None = None, event_id: str | None = None,
                       start: str | None = None, end: str | None = None,
-                      event_name: str | None = None, dry_run: bool = False) -> dict:
+                      event_name: str | None = None, dry_run: bool = False,
+                      org: str | None = None) -> dict:
         """DELETE /events by subject, id or time range (EV-10); dry_run counts without deleting."""
         if not (subject or event_id or start or end):
             raise ValueError("subject, event_id or a time range required")
         return self._send("DELETE", self._mgmt("/events", {
             "subject": subject, "eventId": event_id, "from": start, "to": end,
             "eventName": event_name, "propertyId": self._property,
-            "dryRun": "true" if dry_run else None}), idem=_uuid7())
+            "dryRun": "true" if dry_run else None}, org), idem=_uuid7())
 
     def refund(self, event_id: str, reason: str, amount: str | None = None,
-               currency: str | None = None) -> dict:
+               currency: str | None = None, org: str | None = None) -> dict:
         """POST /events/refunds: full refund when amount (a decimal string) is omitted (EV-10)."""
         body = {k: v for k, v in (("eventId", event_id), ("reason", reason), ("amount", amount),
                                   ("currency", currency)) if v is not None}
-        return self._send("POST", self._mgmt("/events/refunds"), body, idem=_uuid7())
+        return self._send("POST", self._mgmt("/events/refunds", org=org), body, idem=_uuid7())
 
-    def refunds(self, event_id: str | None = None) -> dict:
+    def refunds(self, event_id: str | None = None, org: str | None = None) -> dict:
         """GET /events/refunds, optionally for one purchase."""
-        return self._send("GET", self._mgmt("/events/refunds", {"eventId": event_id}))
+        return self._send("GET", self._mgmt("/events/refunds", {"eventId": event_id}, org))
 
-    def catalog_upsert(self, items: list[dict], catalog: str = "default", mode: str = "upsert") -> dict:
+    def catalog_upsert(self, items: list[dict], catalog: str = "default", mode: str = "upsert",
+                       org: str | None = None) -> dict:
         """PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a
         replace session (REC-3): nothing is deleted until commit; a failed chunk aborts it."""
         if not items:
             return {"upserted": 0}
-        url = self._mgmt("/catalogs/items")
+        url = self._mgmt("/catalogs/items", org=org)
+        rurl = lambda sub, q=None: self._mgmt("/catalogs/items/replace" + sub, q, org)  # noqa: E731
         rid = None
         if mode == "replace" and len(items) > 1000:
-            rid = self._send("POST", url + "/replace", {"catalog": catalog}, idem=_uuid7())["replaceId"]
+            rid = self._send("POST", rurl(""), {"catalog": catalog}, idem=_uuid7())["replaceId"]
         upserted, deleted = 0, None
         try:
             for i in range(0, len(items), 1000):
@@ -514,12 +521,12 @@ class Bivrotha:
                 upserted += r.get("upserted", 0)
                 deleted = r.get("deleted", deleted)
             if rid:
-                deleted = self._send("POST", url + "/replace/commit",
+                deleted = self._send("POST", rurl("/commit"),
                                      {"catalog": catalog, "replaceId": rid}, idem=_uuid7())["deleted"]
         except Exception:
             if rid:
                 try:
-                    self._send("DELETE", url + "/replace?" + urllib.parse.urlencode({"replaceId": rid}))
+                    self._send("DELETE", rurl("", {"replaceId": rid}))
                 except Exception:
                     pass
             raise
@@ -810,27 +817,27 @@ class Aspects:
         self._c = client
 
     def list(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
-             limit: int | None = None, cursor: str | None = None) -> dict:
+             limit: int | None = None, cursor: str | None = None, org: str | None = None) -> dict:
         """One page: {items, total, nextCursor}."""
         return self._c._send("GET", self._c._mgmt("/aspects", {
-            "search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit, "cursor": cursor}))
+            "search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit, "cursor": cursor}, org))
 
     def all(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
-            limit: int | None = None) -> Iterator[dict]:
+            limit: int | None = None, org: str | None = None) -> Iterator[dict]:
         """Every matching aspect, paged lazily."""
         q = {"search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit}
-        return self._c.paginate("/aspects", {k: v for k, v in q.items() if v is not None})
+        return self._c.paginate("/aspects", {k: v for k, v in q.items() if v is not None}, org)
 
-    def get(self, key: str, depth: int | None = None) -> dict:
+    def get(self, key: str, depth: int | None = None, org: str | None = None) -> dict:
         """One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2)."""
-        return self._c._send("GET", self._c._mgmt("/aspects/" + urllib.parse.quote(key, safe=""), {"depth": depth}))
+        return self._c._send("GET", self._c._mgmt("/aspects/" + urllib.parse.quote(key, safe=""), {"depth": depth}, org))
 
-    def domains(self) -> dict:
-        return self._c._send("GET", self._c._mgmt("/aspects/domains"))
+    def domains(self, org: str | None = None) -> dict:
+        return self._c._send("GET", self._c._mgmt("/aspects/domains", org=org))
 
-    def set_override(self, key: str, override: dict) -> dict:
+    def set_override(self, key: str, override: dict, org: str | None = None) -> dict:
         """override: {disabled?, label?, purposes?, explicitConsent?} (None resets a field)."""
-        return self._c._send("PUT", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override"), override)
+        return self._c._send("PUT", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override", org=org), override)
 
-    def clear_override(self, key: str) -> None:
-        self._c._send("DELETE", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override"))
+    def clear_override(self, key: str, org: str | None = None) -> None:
+        self._c._send("DELETE", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override", org=org))
