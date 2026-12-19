@@ -37,6 +37,7 @@ ALIAS_BATCH = "/v1/alias/batch"
 WHOAMI = "/v1/whoami"
 PROFILE_CONTACTS = "/v1/profiles/{subject}/contacts"
 PROFILE_CONTACT = "/v1/profiles/{subject}/contacts/{id}"
+CONSENT_CHANGE = "/v1/consent/changes/{changeId}"
 
 # Regional edge base URLs, by `region` option value.
 REGIONS = {
