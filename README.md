@@ -48,6 +48,29 @@ idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,
 `.message`, `.fields`, `.request_id`, `.docs` and `.retryable` (the API error shape). Event ids are UUIDv7 and every
 event carries its purpose, as the edge requires.
 
+Typed subclasses: `PlanUpgradeRequired` (402; `.required_plan`, `.feature`) and `InvalidCursor`
+(`.code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only` when a public key
+asks a lookalike about a known user.
+
+## Management API
+
+Calls `/api/v1` on the host your `token_url` points at.
+
+```python
+page = bv.aspects.list(search="age", domain="demographics", limit=50)   # {items, total, nextCursor}
+for a in bv.aspects.all(domain="demographics"):                         # pages lazily
+    print(a["key"])
+bv.aspects.get("demographics.age_band", depth=2)                        # + relations, graph
+bv.aspects.domains()
+bv.aspects.set_override("demographics.age_band", {"label": "Age group"})
+bv.aspects.clear_override("demographics.age_band")
+
+for aud in bv.paginate("/audiences", {"sort": "-createdAt"}):          # any management list
+    ...
+bv.billing()["devLookups"]                                              # {used, limit}
+bv.install_vocabulary("v1", merge=True)
+```
+
 Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).
 
 ## Flags

@@ -1,0 +1,61 @@
+import json
+import pathlib
+import urllib.parse
+
+import pytest
+
+import bivrotha
+
+_FIX = next(p for p in (pathlib.Path(__file__).parents[1] / "testdata/conformance.json",
+                        pathlib.Path(__file__).parents[2] / "conformance.json") if p.exists())
+CASES = json.loads(_FIX.read_text())["management"]["cases"]
+
+
+def run(cl, call):
+    a, op = cl.aspects, call["op"]
+    if op == "aspects.list":
+        return a.list(**{k: call.get(k) for k in ("search", "domain", "sensitivity", "limit", "cursor")})
+    if op == "aspects.all":
+        return list(a.all(**{k: call.get(k) for k in ("search", "domain", "sensitivity", "limit")}))
+    if op == "aspects.get":
+        return a.get(call["key"], call.get("depth"))
+    if op == "aspects.setOverride":
+        return a.set_override(call["key"], call["override"])
+    if op == "aspects.clearOverride":
+        return a.clear_override(call["key"])
+    if op == "paginate":
+        q = dict(call["query"])
+        out = list(cl.paginate(call["path"], q))
+        assert q == call["query"]  # never mutated
+        return out
+    if op == "billing":
+        return cl.billing()
+    return cl.install_vocabulary(call.get("version", "v1"), call.get("merge", False))
+
+
+@pytest.mark.parametrize("c", CASES, ids=[c["name"] for c in CASES])
+def test_management_conformance(c):
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token", sleep=lambda s: None)
+    ex = iter(c["exchanges"])
+
+    def request(req):
+        x = next(ex)
+        u = urllib.parse.urlsplit(req.full_url)
+        assert (req.get_method(), u.netloc, u.path) == (x["request"]["method"], "app", x["request"]["path"])
+        assert dict(urllib.parse.parse_qsl(u.query)) == x["request"]["query"]
+        if "body" in x["request"]:
+            assert json.loads(req.data) == x["request"]["body"]
+        return x["status"], b"" if x["response"] is None else json.dumps(x["response"]).encode()
+
+    cl._request = request
+    if "error" in c:
+        with pytest.raises(bivrotha.BivrothaError) as e:
+            run(cl, c["call"])
+        err = e.value
+        assert (err.status, err.code) == (c["error"]["status"], c["error"]["code"])
+        if "requiredPlan" in c["error"]:
+            assert isinstance(err, bivrotha.PlanUpgradeRequired)
+            assert (err.required_plan, err.feature) == (c["error"]["requiredPlan"], c["error"]["feature"])
+    else:
+        assert run(cl, c["call"]) == c["result"]
+    assert next(ex, None) is None

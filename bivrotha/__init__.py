@@ -17,13 +17,13 @@ import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Iterator
 
 from . import routes_gen as routes
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Bivrotha", "BivrothaError", "evaluate_flag", "money", "normalize_contact", "read_sse"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "PlanUpgradeRequired", "evaluate_flag", "money", "normalize_contact", "read_sse"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -60,6 +60,34 @@ class BivrothaError(Exception):
     @property
     def retryable(self) -> bool:
         return self.status in (0, 408, 429) or self.status >= 500
+
+
+class PlanUpgradeRequired(BivrothaError):
+    """402 plan_upgrade_required: the org's plan lacks `feature`; `required_plan` includes it."""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(status, body)
+        j = json.loads(body)
+        self.required_plan = j.get("requiredPlan")
+        self.feature = j.get("feature")
+
+
+class InvalidCursor(BivrothaError):
+    """400 whose fields carry rule invalid_cursor: pass nextCursor back unchanged, with the same sort."""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(status, body)
+        self.code = "invalid_cursor"
+
+
+def _http_error(status: int, body: str) -> BivrothaError:
+    """The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden)."""
+    e = BivrothaError(status, body)
+    if e.code == "plan_upgrade_required":
+        return PlanUpgradeRequired(status, body)
+    if status == 400 and any(f.get("rule") == "invalid_cursor" for f in e.fields):
+        return InvalidCursor(status, body)
+    return e
 
 
 def normalize_contact(c: dict[str, str]) -> dict[str, str]:
@@ -269,7 +297,7 @@ class Bivrotha:
                 if status < 300:
                     return json.loads(raw) if raw and status != 204 else None
                 if not (status == 429 or status >= 500) or last:
-                    raise BivrothaError(status, raw.decode(errors="replace"))
+                    raise _http_error(status, raw.decode(errors="replace"))
             self._sleep(random.random() * min(5.0, 0.1 * 2**attempt))
 
     def track(self, event: str, props: dict | None = None, subject: dict | None = None,
@@ -408,6 +436,32 @@ class Bivrotha:
         base = self._token_url.split("/api/oauth/token")[0].rstrip("/")
         q = {k: v for k, v in (q or {}).items() if v is not None}
         return f"{base}/api/v1{path}" + ("?" + urllib.parse.urlencode(q) if q else "")
+
+    def paginate(self, path: str, query: dict | None = None) -> Iterator[dict]:
+        """Every item of a management list (`/audiences`, `/aspects`, ...), fetched lazily page by page
+        until nextCursor is null. The query (sort, limit, search, filter[field]) is kept; not mutated."""
+        q = dict(query or {})
+        while True:
+            page = self._send("GET", self._mgmt(path, q)) or {}
+            yield from next((page[k] for k in ("items", "rows", "members", "nodes") if k in page), [])
+            if not page.get("nextCursor"):
+                return
+            q["cursor"] = page["nextCursor"]
+
+    @property
+    def aspects(self) -> "Aspects":
+        """The aspect catalogue: list, all, get, domains, set_override, clear_override."""
+        return Aspects(self)
+
+    def billing(self) -> dict:
+        """GET /billing: plan, period, usage and devLookups {used, limit}."""
+        return self._send("GET", self._mgmt("/billing"))
+
+    def install_vocabulary(self, version: str = "v1", merge: bool = False) -> dict:
+        """POST /schemas/vocabulary: {vocabulary, events:[{eventName, status, error?}]}. merge=True also
+        adds the vocabulary's missing optional fields to events the org already registered."""
+        return self._send("POST", self._mgmt("/schemas/vocabulary", {
+            "version": version, "merge": "true" if merge else None}))
 
     def delete_events(self, subject: str | None = None, event_id: str | None = None,
                       start: str | None = None, end: str | None = None,
@@ -596,7 +650,7 @@ class Bivrotha:
                         yield ch
             except urllib.error.HTTPError as e:
                 if 400 <= e.code < 500 and e.code != 429:
-                    raise BivrothaError(e.code, e.read().decode(errors="replace")) from e
+                    raise _http_error(e.code, e.read().decode(errors="replace")) from e
             except (urllib.error.URLError, OSError):
                 pass
             if stop and stop.wait(backoff / 2 + random.random() * backoff):
@@ -623,7 +677,7 @@ class Bivrotha:
             self._flags = (self._flags[0], self._flags[1], time.monotonic())
             return self._flags[0]
         if status >= 300:
-            raise BivrothaError(status, raw.decode(errors="replace"))
+            raise _http_error(status, raw.decode(errors="replace"))
         return self._apply_flags(json.loads(raw) if raw else {}, etag)
 
     def _apply_flags(self, doc: dict, etag: str) -> dict[str, dict]:
@@ -739,3 +793,34 @@ class Bivrotha:
         if isinstance(fallback, (int, float)):
             return v if isinstance(v, (int, float)) else fallback
         return v if isinstance(v, type(fallback)) else fallback
+
+
+class Aspects:
+    def __init__(self, client: Bivrotha):
+        self._c = client
+
+    def list(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
+             limit: int | None = None, cursor: str | None = None) -> dict:
+        """One page: {items, total, nextCursor}."""
+        return self._c._send("GET", self._c._mgmt("/aspects", {
+            "search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit, "cursor": cursor}))
+
+    def all(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
+            limit: int | None = None) -> Iterator[dict]:
+        """Every matching aspect, paged lazily."""
+        q = {"search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit}
+        return self._c.paginate("/aspects", {k: v for k, v in q.items() if v is not None})
+
+    def get(self, key: str, depth: int | None = None) -> dict:
+        """One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2)."""
+        return self._c._send("GET", self._c._mgmt("/aspects/" + urllib.parse.quote(key, safe=""), {"depth": depth}))
+
+    def domains(self) -> dict:
+        return self._c._send("GET", self._c._mgmt("/aspects/domains"))
+
+    def set_override(self, key: str, override: dict) -> dict:
+        """override: {disabled?, label?, purposes?, explicitConsent?} (None resets a field)."""
+        return self._c._send("PUT", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override"), override)
+
+    def clear_override(self, key: str) -> None:
+        self._c._send("DELETE", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override"))
