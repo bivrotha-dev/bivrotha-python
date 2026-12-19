@@ -1,8 +1,0 @@
-pyproject.toml
-bivrotha/__init__.py
-bivrotha/envelope_gen.py
-bivrotha.egg-info/PKG-INFO
-bivrotha.egg-info/SOURCES.txt
-bivrotha.egg-info/dependency_links.txt
-bivrotha.egg-info/top_level.txt
-tests/test_conformance.py
