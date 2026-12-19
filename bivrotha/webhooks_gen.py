@@ -931,15 +931,17 @@ SAMPLE_WEBHOOKS: dict[str, Any] = {
         },
     },
     "interest_crossed": {
-        "change_id": 48213,
-        "subject_ref": "u_8f3a1c",
+        "id": 48213,
+        "subject": "u_8f3a1c",
         "kind": "interest_crossed",
         "detail": {
-            "topic": "running_shoes",
+            "node": "running_shoes",
             "score": 0.82,
-            "direction": "up",
+            "threshold": 0.7,
         },
-        "at": "2026-12-19T12:00:00.000Z",
+        "at": "2026-12-19T12:00:00Z",
+        "change_id": 48213,
+        "subject_ref": "u_8f3a1c",
     },
     "journey.delete": {
         "id": "5b0c6f0e-6f0a-4d43-9d55-0d7c2b8d1f10",
@@ -1252,14 +1254,26 @@ SAMPLE_WEBHOOKS: dict[str, Any] = {
         "createdAt": "2026-12-19T12:00:00.000Z",
     },
     "preference_changed": {
-        "change_id": 48213,
-        "subject_ref": "u_8f3a1c",
+        "id": 48213,
+        "subject": "u_8f3a1c",
         "kind": "preference_changed",
         "detail": {
-            "preference": "newsletter",
-            "value": False,
+            "key": "size",
+            "before": [
+                "M",
+            ],
+            "after": [
+                "L",
+            ],
+            "source": "stated",
+            "actor": "svc:sync",
+            "value": [
+                "L",
+            ],
         },
-        "at": "2026-12-19T12:00:00.000Z",
+        "at": "2026-12-19T12:00:00Z",
+        "change_id": 48213,
+        "subject_ref": "u_8f3a1c",
     },
     "property.archive": {
         "id": "5b0c6f0e-6f0a-4d43-9d55-0d7c2b8d1f10",
@@ -1428,15 +1442,17 @@ SAMPLE_WEBHOOKS: dict[str, Any] = {
         "createdAt": "2026-12-19T12:00:00.000Z",
     },
     "score_moved": {
-        "change_id": 48213,
-        "subject_ref": "u_8f3a1c",
+        "id": 48213,
+        "subject": "u_8f3a1c",
         "kind": "score_moved",
         "detail": {
-            "score": "churn_risk",
-            "from": "low",
-            "to": "high",
+            "model": "churn_risk",
+            "score": 0.81,
+            "previous": 0.42,
         },
-        "at": "2026-12-19T12:00:00.000Z",
+        "at": "2026-12-19T12:00:00Z",
+        "change_id": 48213,
+        "subject_ref": "u_8f3a1c",
     },
     "sdk_config.save": {
         "id": "5b0c6f0e-6f0a-4d43-9d55-0d7c2b8d1f10",
