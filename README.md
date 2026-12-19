@@ -40,12 +40,13 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `flag_decision(key, subject, ...) -> dict`                                                             | –                                     | `variant`, `value`, `exposure`, `reason`                                                                                                                                     |
 | `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (ETag); `flags_mode="stream"` (default) applies `GET /v1/flags/stream` changes within seconds, `"poll"` re-reads every `flags_ttl` s; `close()` stops the stream |
 | `revoke(subject, purposes=None, erase=False)`                                                          | `POST /v1/consent/revoke`             | withdraws purposes (all when `None`)                                                                                                                                         |
+| `consent_get(subject)`                                                                                 | `GET /v1/consent/{subject}`           | stored consent of the person (all linked ids): `purposes`, `denied`, `answers`, `receipts`                                                                                   |
 | `flush_offline()`                                                                                      | –                                     | with `offline_dir`, transiently failed sends wait in an outbox and replay in order                                                                                           |
 | `recommend(slot=None, catalog=None, subject=None, limit=None, purpose=None, **body)`                   | `POST /v1/recommend`                  | extra keywords (strategy, itemId, candidateIds, filters, rules...) are sent as-is                                                                                            |
 
 Errors: 429 and 5xx are retried (`max_retries`, default 3, jittered backoff) with the same
 idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,
-`.message`, `.fields`, `.request_id`, `.docs` and `.retryable` (the API error shape). Event ids are UUIDv7 and every
+`.message`, `.fields`, `.request_id`, `.docs`, `.retry_after` (seconds, from Retry-After) and `.retryable` (a 429 `erase_rate_limited` is raised at once) (the API error shape). Event ids are UUIDv7 and every
 event carries its purpose, as the edge requires.
 
 Typed subclasses: `PlanUpgradeRequired` (402; `.required_plan`, `.feature`) and `InvalidCursor`
@@ -69,6 +70,7 @@ for aud in bv.paginate("/audiences", {"sort": "-createdAt"}):          # any man
     ...
 bv.billing()["devLookups"]                                              # {used, limit}
 bv.install_vocabulary("v1", merge=True)
+job = bv.jobs.wait(job_id)                                              # also jobs.list / get / cancel
 ```
 
 Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).

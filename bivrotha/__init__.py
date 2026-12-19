@@ -25,7 +25,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "PlanUpgradeRequired", "evaluate_flag", "money", "normalize_contact", "read_sse"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "PlanUpgradeRequired", "evaluate_flag", "money", "normalize_contact", "read_sse"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -43,7 +43,7 @@ def env_default(name: str) -> str | None:
 class BivrothaError(Exception):
     """Parses the API error shape {error, message, fields:[{path, rule}], requestId, docs, retryable,
     retryAfter}. `body` is kept raw; non-JSON bodies become the message. `retryable` is the body's own
-    answer; `retry_after` is the seconds to wait (None when the body names none)."""
+    answer; `retry_after` is the seconds to wait: the Retry-After header, else the body's retryAfter (None when neither)."""
 
     def __init__(self, status: int, body: str):
         try:
@@ -65,7 +65,10 @@ class BivrothaError(Exception):
 
     @property
     def retryable(self) -> bool:
-        """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx."""
+        """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx.
+        Never 429 erase_rate_limited: the hourly erase budget does not refill by retrying."""
+        if self.code == "erase_rate_limited":
+            return False
         if self._body_retryable is not None:
             return self._body_retryable
         return self.status in (0, 408, 429) or self.status >= 500
@@ -89,13 +92,15 @@ class InvalidCursor(BivrothaError):
         self.code = "invalid_cursor"
 
 
-def _http_error(status: int, body: str) -> BivrothaError:
+def _http_error(status: int, body: str, retry_after: str | None = None) -> BivrothaError:
     """The one place an HTTP failure becomes an exception; 403 keeps its code (server_only, forbidden)."""
     e = BivrothaError(status, body)
     if e.code == "plan_upgrade_required":
         return PlanUpgradeRequired(status, body)
     if status == 400 and any(f.get("rule") == "invalid_cursor" for f in e.fields):
         return InvalidCursor(status, body)
+    if retry_after and retry_after.strip().isdigit():
+        e.retry_after = int(retry_after)
     return e
 
 
@@ -172,9 +177,12 @@ def _uuid7() -> str:
 
 def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: str,
               identifiers: list | None = None) -> Envelope:
-    """Proto-JSON event.v1.Envelope. The scoped id falls back to account/anonymous id, then a fresh one."""
-    scoped = subject.get("propertyIdScoped") or subject.get("anonymousId") or subject.get("accountId") or event_id
-    wire: Subject = {"propertyIdScoped": scoped}
+    """Proto-JSON event.v1.Envelope. The anonymous id is sent only when there is one: with accountId alone
+    the edge stores the event under the account, and an event id never stands in for a subject."""
+    scoped = subject.get("propertyIdScoped") or subject.get("anonymousId")
+    wire: Subject = {}
+    if scoped:
+        wire["propertyIdScoped"] = scoped
     if subject.get("accountId"):
         wire["accountId"] = subject["accountId"]
     if identifiers:
@@ -254,6 +262,7 @@ class Bivrotha:
         # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
         self._outbox = os.path.join(offline_dir, "bivrotha-outbox.jsonl") if offline_dir else None
         self._outbox_lock = threading.Lock()
+        self._tl = threading.local()  # Retry-After of the last failed response, per thread
 
     def set_consent(self, purposes: Iterable[str]) -> None:
         self._consent = frozenset(purposes)
@@ -266,6 +275,7 @@ class Bivrotha:
             with self._open(req, timeout=self._timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
+            self._tl.retry_after = e.headers.get("retry-after") if e.headers else None
             return e.code, e.read()
 
     def _request_etag(self, req: urllib.request.Request) -> tuple[int, bytes, str]:
@@ -313,15 +323,16 @@ class Bivrotha:
                 if idem:
                     headers["idempotency-key"] = idem
                 req = urllib.request.Request(path if path.startswith("https://") or path.startswith("http://") else self._base + path, data=data, method=method, headers=headers)
+                self._tl.retry_after = None
                 status, raw = self._request(req)
             except (urllib.error.URLError, OSError):
                 if last:
                     raise
-                status, raw = 0, b""
+                status, raw, wait = 0, b"", 0.0
             else:
                 if status < 300:
                     return json.loads(raw) if raw and status != 204 else None
-                err = _http_error(status, raw.decode(errors="replace"))
+                err = _http_error(status, raw.decode(errors="replace"), getattr(self._tl, "retry_after", None))
                 if not err.retryable or last:
                     raise err
                 wait = err.retry_after or 0
@@ -370,6 +381,19 @@ class Bivrotha:
         if erase:
             body["erase"] = True
         return self._send("POST", routes.CONSENT_REVOKE, body, str(uuid.uuid4()))
+
+    def consent_get(self, subject: str) -> dict:
+        """Stored consent of the person the subject belongs to (all linked ids): {subject, ids, found,
+        purposes, denied, answers, receipts}."""
+        return self._send("GET", routes.CONSENT.replace("{subject}", urllib.parse.quote(subject, safe="")))
+
+    def get_tombstone(self, subject: str, org: str | None = None) -> dict:
+        """GET /consent/tombstones: the erase tombstone of a subject (active or lifted)."""
+        return self._send("GET", self._mgmt("/consent/tombstones", {"subject": subject}, org))
+
+    def lift_tombstone(self, subject: str, reason: str, org: str | None = None) -> dict:
+        """DELETE /consent/tombstones: lifts the tombstone; the reason is kept in the audit log."""
+        return self._send("DELETE", self._mgmt("/consent/tombstones", {"subject": subject}, org), {"reason": reason})
 
     def _deliver(self, path: str, body: Any, idem: str) -> None:
         """POST with retries; with offline_dir set, a transient failure is kept on disk instead of
@@ -476,6 +500,11 @@ class Bivrotha:
             if not page.get("nextCursor"):
                 return
             q["cursor"] = page["nextCursor"]
+
+    @property
+    def jobs(self) -> "Jobs":
+        """Management jobs: list, get, cancel, wait."""
+        return Jobs(self)
 
     @property
     def aspects(self) -> "Aspects":
@@ -856,3 +885,37 @@ class Aspects:
 
     def clear_override(self, key: str, org: str | None = None) -> None:
         self._c._send("DELETE", self._c._mgmt(f"/aspects/{urllib.parse.quote(key, safe='')}/override", org=org))
+
+
+class Jobs:
+    """Long-running management operations (imports, exports, bulk requests): /jobs."""
+
+    def __init__(self, client: Bivrotha):
+        self._c = client
+
+    def list(self, kind: str | None = None, status: str | None = None, limit: int | None = None,
+             cursor: str | None = None, org: str | None = None) -> dict:
+        """One page, newest first: {items, total, nextCursor}; pass nextCursor back as cursor."""
+        return self._c._send("GET", self._c._mgmt("/jobs", {
+            "kind": kind, "status": status, "limit": limit, "cursor": cursor}, org))
+
+    def get(self, id: str, org: str | None = None) -> dict:
+        return self._c._send("GET", self._c._mgmt("/jobs/" + urllib.parse.quote(id, safe=""), org=org))
+
+    def cancel(self, id: str, org: str | None = None) -> dict:
+        """Cancels a queued or running job; 409 conflict when it has already ended."""
+        return self._c._send("POST", self._c._mgmt(f"/jobs/{urllib.parse.quote(id, safe='')}/cancel", org=org))
+
+    def wait(self, id: str, timeout_ms: int = 300_000, interval_ms: int = 2000, org: str | None = None) -> dict:
+        """Polls until the job has ended and returns it (succeeded, failed or cancelled: check
+        status). Raises BivrothaError code job_wait_timeout (status 0) after timeout_ms; the job keeps running."""
+        until = time.monotonic() + timeout_ms / 1000
+        while True:
+            job = self.get(id, org)
+            if job["status"] not in ("queued", "running"):
+                return job
+            left = until - time.monotonic()
+            if left <= 0:
+                raise BivrothaError(0, json.dumps({"error": "job_wait_timeout",
+                                                   "message": f"job {id} is still {job['status']}"}))
+            self._c._sleep(min(interval_ms / 1000, left))
