@@ -408,3 +408,15 @@ class AdminMixin:
     def recommend_bulk_cancel(self, id: str, params: dict | None = None, org: str | None = None) -> Any:
         """DELETE /recommend/bulk/{…}; the decoded JSON."""
         return _admin.call(self, "DELETE", "/recommend/bulk/{}", [id], params, {"body":"none"}, org)
+
+    def catalogs_complements_get(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /catalogs/complements; the decoded JSON."""
+        return _admin.call(self, "GET", "/catalogs/complements", [], params, {"body":"none"}, org)
+
+    def catalogs_complements_put(self, params: dict | None = None, org: str | None = None) -> Any:
+        """PUT /catalogs/complements; the decoded JSON."""
+        return _admin.call(self, "PUT", "/catalogs/complements", [], params, {"body":"rest"}, org)
+
+    def catalogs_complements_delete(self, params: dict | None = None, org: str | None = None) -> Any:
+        """DELETE /catalogs/complements; the decoded JSON."""
+        return _admin.call(self, "DELETE", "/catalogs/complements", [], params, {"body":"none"}, org)
