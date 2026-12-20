@@ -58,7 +58,7 @@ idempotency key; other failures raise `BivrothaError` with `.status`, `.code`,
 `.message`, `.fields`, `.request_id`, `.docs`, `.retry_after` (seconds, from Retry-After) and `.retryable` (a 429 `erase_rate_limited` is raised at once) (the API error shape). Event ids are UUIDv7 and every
 event carries its purpose, as the edge requires.
 
-Typed subclasses: `PlanUpgradeRequired` (402; `.required_plan`, `.feature`) and `InvalidCursor`
+Typed subclasses: `PlanUpgradeRequired` (402; `.required_plan`, `.feature`), `QuotaExceeded` (429 quota_exceeded, never retried; `.meter`, `.scope`, `.limit`, `.used`, `.resets_at`, `.upgrade_url`) and `InvalidCursor`
 (`.code == "invalid_cursor"`). A 403 keeps the server's code, e.g. `server_only` when a public key
 asks a lookalike about a known user.
 
