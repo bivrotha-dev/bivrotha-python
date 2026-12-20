@@ -148,6 +148,39 @@ def test_catalog_changes_effects_and_reason():
     assert seen[5][0] == "DELETE" and seen[5][2]["reason"] == "sold"
 
 
+def test_catalog_offers_and_the_channels_filter():
+    seen = []
+
+    class R:
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b"{}"
+
+    def opener(req, timeout=None):
+        seen.append((req.get_method(), req.full_url, json.loads(req.data) if req.data else None))
+        return R()
+
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token",
+                           opener=opener, sleep=lambda s: None)
+    cl.catalog_offers_get("i1")
+    cl.catalog_offers_put("i1", [{"channel": "own-shop", "price": 9.5}], catalog="shop")
+    cl.catalog_offers_put("i1", [], catalog="shop")
+    cl.catalog_offers_delete("i1", "own-shop", catalog="shop")
+    cl.catalog_offers_delete("i1", "own-shop", catalog="shop", external_id="x9")
+    cl.catalog_offer_channels()
+    cl.recommend(slot="home", filters={"channels": ["own-shop"]})
+    assert seen[0][:2] == ("GET", "http://app/api/v1/catalogs/offers?catalog=default&id=i1")
+    assert seen[1] == ("PUT", "http://app/api/v1/catalogs/offers",
+                       {"catalog": "shop", "id": "i1", "offers": [{"channel": "own-shop", "price": 9.5}]})
+    assert seen[2][2]["offers"] == []
+    assert seen[3][:2] == ("DELETE", "http://app/api/v1/catalogs/offers?catalog=shop&id=i1&channel=own-shop")
+    assert seen[4][1].endswith("&externalId=x9")
+    assert seen[5][:2] == ("GET", "http://app/api/v1/catalogs/offers?catalog=default")
+    assert seen[6][2]["filters"] == {"channels": ["own-shop"]}
+
+
 def test_api_version_is_sent_as_a_header_only_when_set():
     seen = []
 

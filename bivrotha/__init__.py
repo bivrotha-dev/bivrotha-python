@@ -63,6 +63,7 @@ class RecommendFilters(TypedDict, total=False):
     A value of `attributes` / `excludeAttributes` is a scalar (equal), a list (any of, at most 100) or a
     range {"gte", "gt", "lte", "lt"}. A category also covers the ones below it."""
 
+    channels: list[str]  # MK-72: items listed (an available offer, with inStock) on one of these; each then has "offer"
     priceMin: float
     priceMax: float
     currency: str
@@ -789,6 +790,31 @@ class Bivrotha(AdminMixin):
         q = {"catalog": catalog, "kind": kind, "after": after, "limit": limit}
         return self._send("GET", self._mgmt("/catalogs/changes", {k: v for k, v in q.items() if v is not None}, org))
 
+    def catalog_offers_get(self, item_id: str, catalog: str = "default", org: str | None = None) -> dict:
+        """GET /catalogs/offers (MK-72): the listings (one per channel, each with its own url, price and
+        availability) of one item, with the item's availability. 404 when the item does not exist."""
+        return self._send("GET", self._mgmt("/catalogs/offers", {"catalog": catalog, "id": item_id}, org))
+
+    def catalog_offers_put(self, item_id: str, offers: list[dict], catalog: str = "default",
+                           org: str | None = None) -> dict:
+        """PUT /catalogs/offers: replaces the item's offers (at most 32; [] removes them) and returns
+        the item's offers and availability. An offer is {"channel", "externalId"?, "url"?, "price"?,
+        "currency"?, "available"?, "listedAt"?}."""
+        return self._send("PUT", self._mgmt("/catalogs/offers", org=org),
+                          {"catalog": catalog, "id": item_id, "offers": offers}, idem=_uuid7())
+
+    def catalog_offers_delete(self, item_id: str, channel: str, catalog: str = "default",
+                              external_id: str | None = None, org: str | None = None) -> dict:
+        """DELETE /catalogs/offers: removes the item's offers on one channel, or only the one with
+        `external_id`; 404 when there are none. Returns {catalog, id, channel, removed}."""
+        q = {"catalog": catalog, "id": item_id, "channel": channel, "externalId": external_id}
+        return self._send("DELETE", self._mgmt("/catalogs/offers", q, org), idem=_uuid7())
+
+    def catalog_offer_channels(self, catalog: str = "default", org: str | None = None) -> dict:
+        """GET /catalogs/offers without an id: the channels a catalog's offers are on, with how many
+        offers each holds and how many are available."""
+        return self._send("GET", self._mgmt("/catalogs/offers", {"catalog": catalog}, org))
+
     def recent_events(self, status: str | None = None, subject: str | None = None,
                       limit: int | None = None) -> dict:
         """Newest events of the property in any lane, by status and subject (P0-3)."""
@@ -834,7 +860,7 @@ class Bivrotha(AdminMixin):
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
         strategy, itemId, segmentId, candidateIds, candidates, seenIds, filters, rules, fields.
         candidates: [{"id", "brand", "size", "category", "price" (number or {"amount", "currency"}), ...}].
-        filters: priceMin, priceMax, currency, categories, brands, owners, locale, attributes and
+        filters: channels (MK-72: items listed on a channel; each carries "offer"), priceMin, priceMax, currency, categories, brands, owners, locale, attributes and
         excludeAttributes (a value, an any-of list or a range {"gte", "gt", "lte", "lt"}), excludeOwners,
         excludeBrands, excludeCategories, createdSince (RFC 3339), hasImage, inStock, excludeSeen,
         excludePurchased, excludeIds, knownOnly (see `RecommendFilters`).
