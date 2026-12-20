@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Every management operation of the shared conformance file as a client method (about 100: `dsr_*`, `rights_*`, `limits_*`, `log_drains_*`, `properties_*`, `property_groups_*`, `operator_access_*`, `connectors_*`, `interests_*`, `requests_*`, `members_*`, `recommend_bulk_*`, `profiles_export`, `profiles_at`, ...), generated from `sdk/go/gen/mgmt_ops.json`; `recommend_bulk_download`, `install_vocabulary(pack=)`, `aspects.list(type=, origin=)`, `aspects.get(types=, min_weight=)`, `lookalike_score(explain=)`.
 - `QuotaExceeded` (a `BivrothaError`): a 429 `quota_exceeded` is never retried, even by an older server, and exposes `meter`, `scope`, `limit`, `used`, `resets_at`, `upgrade_url` (OP-45).
 - `list_group_proposals(kind, status, limit, cursor)` and `decide_group_proposal(id, action, group_id, actor)`: `GET /v1/groups/proposals`, `POST /v1/groups/proposals/{id}` (EV-90).
 - `RecommendFilters` (a `TypedDict` for `recommend(filters=...)`): attributes as a value, an any-of list or a range, `excludeAttributes`, `excludeOwners`, `excludeBrands`, `excludeCategories`, `createdSince`, `hasImage`.

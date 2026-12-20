@@ -82,6 +82,13 @@ bv.install_vocabulary("v1", merge=True)
 job = bv.jobs.wait(job_id)                                              # also jobs.list / get / cancel
 ```
 
+Every other management operation is a client method named for the Node call in snake case, for example
+`bv.dsr_export_link(id, {"format": "ndjson"})`, `bv.log_drains_create({...})`, `bv.operator_access_approve(id)`,
+`bv.limits_get({"orgId": org})`. Path ids are arguments; `params` carries the query fields or the JSON body (a list is
+comma-joined in a query) and the result is the decoded JSON. `aspects_all_changes` and `profiles_export` are
+generators over every page; `recommend_bulk_download(id)` returns the run's rows. The methods are generated
+(`node ../go/gen/gen_mgmt.mjs`) from `../go/gen/mgmt_ops.json`; do not edit `bivrotha/admin_gen.py`.
+
 Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).
 
 ## Flags

@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable, Iterator, TypedDict
 
 from . import routes_gen as routes
+from .admin_gen import AdminMixin
+from ._admin import _q
 
 SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
@@ -297,7 +299,7 @@ def _envelope(event_id: str, event: str, props: dict, subject: dict, purpose: st
     }
 
 
-class Bivrotha:
+class Bivrotha(AdminMixin):
     def __init__(
         self,
         base_url: str | None = None,
@@ -651,10 +653,11 @@ class Bivrotha:
         q = dict(query or {})
         while True:
             page = self._send("GET", self._mgmt(path, q, org)) or {}
-            yield from next((page[k] for k in ("items", "rows", "members", "nodes") if k in page), [])
-            if not page.get("nextCursor"):
+            yield from next((page[k] for k in ("items", "rows", "members", "nodes", "profiles") if k in page), [])
+            nxt = page.get("nextCursor") or page.get("next")  # profile export answers `next`
+            if not nxt:
                 return
-            q["cursor"] = page["nextCursor"]
+            q["cursor"] = nxt
 
     @property
     def jobs(self) -> "Jobs":
@@ -670,11 +673,24 @@ class Bivrotha:
         """GET /billing: plan, period, usage and devLookups {used, limit}."""
         return self._send("GET", self._mgmt("/billing", org=org))
 
-    def install_vocabulary(self, version: str = "v1", merge: bool = False, org: str | None = None) -> dict:
+    def install_vocabulary(self, version: str = "v1", merge: bool = False, org: str | None = None,
+                           pack: str | None = None) -> dict:
         """POST /schemas/vocabulary: {vocabulary, events:[{eventName, status, error?}]}. merge=True also
-        adds the vocabulary's missing optional fields to events the org already registered."""
+        adds the vocabulary's missing optional fields to events the org already registered; `pack` installs
+        one named pack (core, app_lifecycle, live_commerce, marketplace)."""
         return self._send("POST", self._mgmt("/schemas/vocabulary", {
-            "version": version, "merge": "true" if merge else None}, org))
+            "version": version, "merge": "true" if merge else None, "pack": pack}, org))
+
+    def recommend_bulk_download(self, id: str, org: str | None = None) -> list[dict]:
+        """The rows of a done bulk run, read from the NDJSON of its result link (no credential is sent
+        to it). Raises `bulk_not_done` while the run has no link."""
+        run = self.recommend_bulk_get(id, org=org)
+        if not run.get("resultUrl"):
+            raise BivrothaError(409, json.dumps({"error": "bulk_not_done", "message": f"run {id} is {run.get('status')}"}))
+        status, raw = self._request(urllib.request.Request(run["resultUrl"], method="GET"))
+        if status >= 300:
+            raise BivrothaError(status, f"bulk results: HTTP {status}")
+        return [json.loads(l) for l in raw.decode().split("\n") if l.strip()]
 
     def delete_events(self, subject: str | None = None, event_id: str | None = None,
                       start: str | None = None, end: str | None = None,
@@ -814,11 +830,12 @@ class Bivrotha:
                 "outcomes": outcomes, "explain": explain}
         return self._send("POST", routes.LOOKALIKE, {k: v for k, v in body.items() if v is not None})
 
-    def lookalike_score(self, seed: str, *, subject: dict | None = None, context: dict | None = None) -> dict:
+    def lookalike_score(self, seed: str, *, subject: dict | None = None, context: dict | None = None,
+                       explain: bool | None = None) -> dict:
         """Similarity to a seed (segment, audience, list, `best_customers`): {"score", "percentile"}."""
         if not seed:
             raise ValueError("lookalike_score: seed is required")
-        body = {"seed": seed, "subject": subject, "context": context}
+        body = {"seed": seed, "subject": subject, "context": context, "explain": explain}
         return self._send("POST", routes.LOOKALIKE_SCORE, {k: v for k, v in body.items() if v is not None})
 
     # Stated preferences (PREF-1): inference never overwrites them.
@@ -1068,10 +1085,13 @@ class Aspects:
         self._c = client
 
     def list(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
-             limit: int | None = None, cursor: str | None = None, org: str | None = None) -> dict:
-        """One page: {items, total, nextCursor}."""
+             limit: int | None = None, cursor: str | None = None, org: str | None = None,
+             type: str | list | None = None, origin: str | None = None) -> dict:
+        """One page: {items, total, nextCursor}. `type` is one value type or a list (comma-joined);
+        origin "org" keeps only the org's own aspects."""
         return self._c._send("GET", self._c._mgmt("/aspects", {
-            "search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit, "cursor": cursor}, org))
+            "search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit, "cursor": cursor,
+            "type": _q(type) if type is not None else None, "origin": origin}, org))
 
     def all(self, search: str | None = None, domain: str | None = None, sensitivity: str | None = None,
             limit: int | None = None, org: str | None = None) -> Iterator[dict]:
@@ -1079,9 +1099,12 @@ class Aspects:
         q = {"search": search, "domain": domain, "sensitivity": sensitivity, "limit": limit}
         return self._c.paginate("/aspects", {k: v for k, v in q.items() if v is not None}, org)
 
-    def get(self, key: str, depth: int | None = None, org: str | None = None) -> dict:
-        """One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2)."""
-        return self._c._send("GET", self._c._mgmt("/aspects/" + urllib.parse.quote(key, safe=""), {"depth": depth}, org))
+    def get(self, key: str, depth: int | None = None, org: str | None = None,
+            types: str | list | None = None, min_weight: float | None = None) -> dict:
+        """One aspect with relations {out, in} and graph {nodes, edges} (depth 1 or 2); `types` narrows
+        the relation kinds, `min_weight` the edges."""
+        return self._c._send("GET", self._c._mgmt("/aspects/" + urllib.parse.quote(key, safe=""), {
+            "depth": depth, "types": _q(types) if types is not None else None, "minWeight": min_weight}, org))
 
     def domains(self, org: str | None = None) -> dict:
         return self._c._send("GET", self._c._mgmt("/aspects/domains", org=org))
