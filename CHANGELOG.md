@@ -6,6 +6,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- Flag rules: the `known` and `unknown` condition operators (MK-20) match like `exists` and `not_exists`; the shared vectors pin them.
+
 - Exposure epoch (AJ-83): a flag's `epoch` (raised each time an experiment on it starts or resumes) is part of the exposure memory's key, so a new epoch sends each `$exposure` again.
 - `SizeEntry` (a `TypedDict`) and `set_sizes(subject, sizes)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; keys you do not set are not sent.
 - `catalog_changes(catalog, kind, after, limit)` (`GET /v1/catalogs/changes`), `catalog_import(url, **options)`, `catalog_delete(ids, reason=)` and `effects=` on `catalog_upsert` (`profile_only` or `none` for a history load; `all` sends nothing); `reason="sold"` logs a delete as a sale (MK-44).
