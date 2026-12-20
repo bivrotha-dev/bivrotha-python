@@ -110,4 +110,6 @@ OPS = {
     "catalogs.complements.get": lambda cl, c: cl.catalogs_complements_get(_rest(c)),
     "catalogs.complements.put": lambda cl, c: cl.catalogs_complements_put(_rest(c)),
     "catalogs.complements.delete": lambda cl, c: cl.catalogs_complements_delete(_rest(c)),
+    "computedTraits.update": lambda cl, c: cl.computed_traits_update(_rest(c)),
+    "predictions.create": lambda cl, c: cl.predictions_create(c["model"]),
 }

@@ -420,3 +420,11 @@ class AdminMixin:
     def catalogs_complements_delete(self, params: dict | None = None, org: str | None = None) -> Any:
         """DELETE /catalogs/complements; the decoded JSON."""
         return _admin.call(self, "DELETE", "/catalogs/complements", [], params, {"body":"none"}, org)
+
+    def computed_traits_update(self, params: dict | None = None, org: str | None = None) -> Any:
+        """PUT /computed-traits; the decoded JSON."""
+        return _admin.call(self, "PUT", "/computed-traits", [], params, {"body":"rest"}, org)
+
+    def predictions_create(self, model: dict, org: str | None = None) -> Any:
+        """POST /predictions; the decoded JSON."""
+        return _admin.call(self, "POST", "/predictions", [], model, {"body":"whole"}, org)
