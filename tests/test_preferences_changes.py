@@ -56,3 +56,13 @@ def test_follow_rejects_an_unknown_kind():
     except ValueError:
         return
     raise AssertionError("expected ValueError")
+
+
+def test_set_sizes_sends_entries_without_unset_keys():
+    c, sent = _client({})
+    sizes = [
+        {"domain": "shoes", "value": "10.5", "system": "us", "scale": "mens"},
+        {"domain": "tops", "value": "M"},
+    ]
+    assert c.set_sizes("u", sizes)
+    assert sent[-1] == ("PUT", "/v1/profiles/u/preferences", {"values": {"sizes": sizes}})

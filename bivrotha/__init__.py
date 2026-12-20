@@ -28,7 +28,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "SizeEntry", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -41,6 +41,21 @@ def env_default(name: str) -> str | None:
     wins; NET_<name> is the deprecated pre-rename spelling. Empty counts as unset."""
     legacy = os.environ.get("NET_API_TOKEN") if name == "TOKEN" else None
     return os.environ.get(f"BIVROTHA_{name}") or os.environ.get(f"NET_{name}") or legacy or None
+
+
+class SizeEntry(TypedDict, total=False):
+    """One entry of the `sizes` preference (PF-72): a size in one garment domain. At most 100 entries,
+    none twice. `domain` (shoes or footwear, tops, bottoms, dresses, outerwear) and `value` (the size as
+    written in its system, 1 to 32 characters) are required; `system` (us, uk, eu, fr, it, jp, au, intl,
+    alpha, cm, in, mondopoint; without one the catalog's or org's system is assumed), `scale` (mens,
+    womens, kids, unisex), `width` and `length` (kept, not compared) are optional."""
+
+    domain: str
+    value: str
+    system: str
+    scale: str
+    width: str
+    length: str
 
 
 class RecommendFilters(TypedDict, total=False):
@@ -890,6 +905,10 @@ class Bivrotha(AdminMixin):
         cur = ((self.get_preferences(subject).get("preferences") or {}).get(key) or {}).get("value")
         prev = [x for x in cur if isinstance(x, str)] if isinstance(cur, list) else []
         return self.set_preferences(subject, {key: list(dict.fromkeys(prev + extra))})
+
+    def set_sizes(self, subject: str, sizes: list[SizeEntry]) -> bool:
+        """Sets the `sizes` preference: the person's sizes per garment domain and sizing system."""
+        return self.set_preferences(subject, {"sizes": list(sizes)})
 
     def not_interested(self, subject: str, ids: str | Iterable[str]) -> bool:
         """Recommendations exclude these interests / item ids (`not_interested`)."""
