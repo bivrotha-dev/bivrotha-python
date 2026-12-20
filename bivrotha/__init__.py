@@ -18,6 +18,7 @@ import urllib.request
 import uuid
 import copy
 from datetime import datetime, timezone
+from decimal import Decimal
 from typing import Any, Callable, Iterable, Iterator, TypedDict
 
 from . import routes_gen as routes
@@ -28,7 +29,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "SizeEntry", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "SizeEntry", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "units", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -228,6 +229,42 @@ def money(amount: float | int | str, currency: str) -> dict[str, str]:
     if not _DECIMAL.match(a):
         raise ValueError(f"money: {amount!r} is not a decimal amount")
     return {"amount": a, "currency": c}
+
+
+_UNIT = re.compile(r"[A-Z][A-Z0-9_]{1,11}")
+
+
+def units(amount: float | int | str, unit: str) -> dict[str, str]:
+    """A value in a unit that is not an ISO 4217 currency (EV-54): points, credits, tokens.
+
+    {"amount": "<decimal string>", "unit": "<CODE>"}. The amount is not rounded here: the edge rounds
+    half to even to the decimals the org registered for the unit (PUT /events/units) and warns
+    `money_rounded`; an unregistered code is kept and warned `units:unregistered`. A unit is never
+    converted to a currency. A number is written as its shortest decimal string (never exponent form),
+    a string is kept as written. Raises ValueError on a bad amount or unit code (2 to 12 letters,
+    digits or _, starting with a letter).
+    ``client.track("purchase", {"order_id": "o1", "gmv": units(12.1234567, "usdc")})``
+    """
+    u = unit.strip().upper()
+    if not _UNIT.fullmatch(u):
+        raise ValueError(f"units: {unit!r} is not a unit code")
+    if isinstance(amount, bool):
+        raise ValueError("units: a bool is not an amount")
+    if isinstance(amount, int):
+        a = str(amount)
+    elif isinstance(amount, float):
+        if amount != amount or amount in (float("inf"), float("-inf")):
+            raise ValueError(f"units: {amount!r} is not a decimal amount")
+        a = format(Decimal(repr(amount)), "f")
+        if "." in a:
+            a = a.rstrip("0").rstrip(".")
+        if a == "-0":
+            a = "0"
+    else:
+        a = amount.strip()
+    if not _DECIMAL.match(a):
+        raise ValueError(f"units: {amount!r} is not a decimal amount")
+    return {"amount": a, "unit": u}
 
 
 def event_id_from(namespace: str, *parts: str) -> str:
