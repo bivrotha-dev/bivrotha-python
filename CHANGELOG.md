@@ -8,6 +8,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `QuotaExceeded` (a `BivrothaError`): a 429 `quota_exceeded` is never retried, even by an older server, and exposes `meter`, `scope`, `limit`, `used`, `resets_at`, `upgrade_url` (OP-45).
 - `list_group_proposals(kind, status, limit, cursor)` and `decide_group_proposal(id, action, group_id, actor)`: `GET /v1/groups/proposals`, `POST /v1/groups/proposals/{id}` (EV-90).
+- `RecommendFilters` (a `TypedDict` for `recommend(filters=...)`): attributes as a value, an any-of list or a range, `excludeAttributes`, `excludeOwners`, `excludeBrands`, `excludeCategories`, `createdSince`, `hasImage`.
+- `hide_owner`, `follow` and `unfollow`: the stated lists `hidden_owners`, `followed_owners`, `followed_brands` and `followed_categories`; `recommend(strategy="from_followed")` ranks the owners a person follows.
 - `event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); same ids in every SDK.
 - `alias_batch(pairs, dry_run=False)`: `POST /v1/alias/batch`, 1000 pairs per request, per-pair status, `observedAt`; needs personalization consent like `alias`.
 - `batch(events, defaults=None, atomic=False)`: fields shared by the batch are sent once in `defaults` (EV-20); `atomic` sends `?atomic=1`.

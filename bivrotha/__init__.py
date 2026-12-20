@@ -18,7 +18,7 @@ import urllib.request
 import uuid
 import copy
 from datetime import datetime, timezone
-from typing import Any, Callable, Iterable, Iterator
+from typing import Any, Callable, Iterable, Iterator, TypedDict
 
 from . import routes_gen as routes
 
@@ -26,7 +26,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -39,6 +39,32 @@ def env_default(name: str) -> str | None:
     wins; NET_<name> is the deprecated pre-rename spelling. Empty counts as unset."""
     legacy = os.environ.get("NET_API_TOKEN") if name == "TOKEN" else None
     return os.environ.get(f"BIVROTHA_{name}") or os.environ.get(f"NET_{name}") or legacy or None
+
+
+class RecommendFilters(TypedDict, total=False):
+    """The `filters` of a recommend request (docs/recommendations.md, "Every filter, and how it matches").
+    A value of `attributes` / `excludeAttributes` is a scalar (equal), a list (any of, at most 100) or a
+    range {"gte", "gt", "lte", "lt"}. A category also covers the ones below it."""
+
+    priceMin: float
+    priceMax: float
+    currency: str
+    categories: list[str]
+    brands: list[str]
+    owners: list[str]
+    locale: str
+    attributes: dict[str, Any]
+    excludeAttributes: dict[str, Any]
+    excludeOwners: list[str]
+    excludeBrands: list[str]
+    excludeCategories: list[str]
+    createdSince: str
+    hasImage: bool
+    inStock: bool
+    excludeSeen: bool
+    excludePurchased: bool
+    excludeIds: list[str]
+    knownOnly: bool
 
 
 class BivrothaError(Exception):
@@ -750,7 +776,13 @@ class Bivrotha:
         """The one recommend body (docs/recommendations.md). Extra keyword arguments are sent as-is:
         strategy, itemId, segmentId, candidateIds, candidates, seenIds, filters, rules, fields.
         candidates: [{"id", "brand", "size", "category", "price" (number or {"amount", "currency"}), ...}].
-        The response's "removed" lists [{"id", "reason"}] for candidates left out (seen, viewed, ...)."""
+        filters: priceMin, priceMax, currency, categories, brands, owners, locale, attributes and
+        excludeAttributes (a value, an any-of list or a range {"gte", "gt", "lte", "lt"}), excludeOwners,
+        excludeBrands, excludeCategories, createdSince (RFC 3339), hasImage, inStock, excludeSeen,
+        excludePurchased, excludeIds, knownOnly (see `RecommendFilters`).
+        The response's "removed" lists [{"id", "reason", "by"?}] for candidates left out (seen, viewed,
+        hidden by hidden_owners, ...); strategy="from_followed" ranks the owners the person follows.
+        An item's reason has `owner` for the followed_owner code."""
         req = {k: v for k, v in body.items() if v is not None}
         for k, v in (("slot", slot), ("catalog", catalog), ("subject", subject), ("limit", limit), ("purpose", purpose)):
             if v is not None:
@@ -822,6 +854,35 @@ class Bivrotha:
     def hide_brand(self, subject: str, brands: str | Iterable[str]) -> bool:
         """Recommendations never show items of these brands (`hidden_brands`)."""
         return self._add_pref(subject, "hidden_brands", brands)
+
+    def hide_owner(self, subject: str, owners: str | Iterable[str]) -> bool:
+        """Recommendations never show items of these owners (sellers, authors; `hidden_owners`, up to 5,000)."""
+        return self._add_pref(subject, "hidden_owners", owners)
+
+    _FOLLOW_KEYS = {"owner": "followed_owners", "brand": "followed_brands",
+                    "category": "followed_categories"}
+
+    def _follow_key(self, kind: str) -> str:
+        try:
+            return self._FOLLOW_KEYS[kind]
+        except KeyError:
+            raise ValueError("follow: kind must be owner, brand or category") from None
+
+    def follow(self, subject: str, kind: str, ids: str | Iterable[str]) -> bool:
+        """Follows owners, brands or categories (`followed_owners`, `followed_brands`,
+        `followed_categories`, up to 5,000 each): the from_followed strategy and a recommend rule
+        with `preference` read them for a person who consented to recommendations."""
+        return self._add_pref(subject, self._follow_key(kind), ids)
+
+    def unfollow(self, subject: str, kind: str, ids: str | Iterable[str]) -> bool:
+        """Stops following: removes the ids from the list `follow` wrote."""
+        key = self._follow_key(kind)
+        drop = {x for x in ([ids] if isinstance(ids, str) else ids) if isinstance(x, str) and x}
+        if not drop:
+            return False
+        cur = ((self.get_preferences(subject).get("preferences") or {}).get(key) or {}).get("value")
+        kept = [x for x in cur if isinstance(x, str) and x not in drop] if isinstance(cur, list) else []
+        return self.set_preferences(subject, {key: kept or None})
 
     # Profile change feed (PRO-10).
 
