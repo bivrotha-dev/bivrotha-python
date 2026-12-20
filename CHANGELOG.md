@@ -6,6 +6,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `RecommendFilters` (a `TypedDict` for `recommend(filters=...)`): attributes as a value, an any-of list or a range, `excludeAttributes`, `excludeOwners`, `excludeBrands`, `excludeCategories`, `createdSince`, `hasImage`.
+- `hide_owner`, `follow` and `unfollow`: the stated lists `hidden_owners`, `followed_owners`, `followed_brands` and `followed_categories`; `recommend(strategy="from_followed")` ranks the owners a person follows.
 - `event_id_from(namespace, *parts)`: deterministic UUIDv5 event ids (EV-18); same ids in every SDK.
 - `alias_batch(pairs, dry_run=False)`: `POST /v1/alias/batch`, 1000 pairs per request, per-pair status, `observedAt`; needs personalization consent like `alias`.
 - `batch(events, defaults=None, atomic=False)`: fields shared by the batch are sent once in `defaults` (EV-20); `atomic` sends `?atomic=1`.

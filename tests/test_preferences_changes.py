@@ -31,3 +31,28 @@ def test_changes_query():
     c, sent = _client({"changes": [], "next": ""})
     c.changes(after="5", limit=10)
     assert sent == [("GET", "/v1/profiles/changes?after=5&limit=10", None)]
+
+
+def test_hide_owner_and_follow_merge_lists():
+    c, sent = _client({"preferences": {"followed_owners": {"value": ["a"]}}})
+    assert c.hide_owner("u", "s1")
+    assert sent[-1] == ("PUT", "/v1/profiles/u/preferences", {"values": {"hidden_owners": ["s1"]}})
+    assert c.follow("u", "owner", ["a", "b"])
+    assert sent[-1][2] == {"values": {"followed_owners": ["a", "b"]}}
+
+
+def test_unfollow_removes_and_clears_an_empty_list():
+    c, sent = _client({"preferences": {"followed_brands": {"value": ["x", "y"]}}})
+    assert c.unfollow("u", "brand", "x")
+    assert sent[-1][2] == {"values": {"followed_brands": ["y"]}}
+    assert c.unfollow("u", "brand", ["x", "y"])
+    assert sent[-1][2] == {"values": {"followed_brands": None}}
+
+
+def test_follow_rejects_an_unknown_kind():
+    c, _ = _client({})
+    try:
+        c.follow("u", "seller", "a")
+    except ValueError:
+        return
+    raise AssertionError("expected ValueError")
