@@ -133,7 +133,7 @@ OPS = {
     "billing.portal": lambda cl, c: cl.billing_portal(_rest(c)),
     "billing.changePlan": lambda cl, c: cl.billing_change_plan(_rest(c)),
     "billing.estimate": lambda cl, c: cl.billing_estimate(_rest(c)),
-    "billing.usageExport": lambda cl, c: cl.billing_usage_export(c["args"]),
+    "billing.usageExport": lambda cl, c: cl.billing_usage_export(_rest(c)),
     "alertKinds.list": lambda cl, c: cl.alert_kinds_list(_rest(c)),
     "orgs.get": lambda cl, c: cl.orgs_get(c["orgId"], _rest(c, "orgId")),
     "orgs.update": lambda cl, c: cl.orgs_update(c["orgId"], c["body"]),
