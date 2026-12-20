@@ -69,9 +69,9 @@ def matches(c: dict, ctx: dict) -> bool:
     else:
         actual = None
     missing = actual is None
-    if op == "exists":
+    if op in ("exists", "known"):
         return not missing
-    if op == "not_exists":
+    if op in ("not_exists", "unknown"):
         return missing
     wants = want if isinstance(want, list) else [want]
 

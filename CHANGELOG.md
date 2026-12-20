@@ -8,6 +8,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 - `bivrotha.envelopes.send_envelopes(ingest_url, secret, envelopes)` (IN-41, IN-P22): sends 1 to `MAX_ENVELOPE_BATCH` (100) signed envelopes to a connector source, signed like a webhook, and returns one result per envelope in order; a single envelope the consent lane did not keep has `lane: "anonymous"`.
 - `units(amount, unit)` (EV-54, F-P21): the `{"amount", "unit"}` value of a schema field of type units (points, credits, tokens), beside `money()`; the unit is upper-cased and the amount is a decimal string the edge rounds to the unit's registered decimals.
+- Flag rules: the `known` and `unknown` condition operators (MK-20) match like `exists` and `not_exists`; the shared vectors pin them.
 - Exposure epoch (AJ-83): a flag's `epoch` (raised each time an experiment on it starts or resumes) is part of the exposure memory's key, so a new epoch sends each `$exposure` again.
 - `SizeEntry` (a `TypedDict`) and `set_sizes(subject, sizes)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; keys you do not set are not sent.
 - `catalog_changes(catalog, kind, after, limit)` (`GET /v1/catalogs/changes`), `catalog_import(url, **options)`, `catalog_delete(ids, reason=)` and `effects=` on `catalog_upsert` (`profile_only` or `none` for a history load; `all` sends nothing); `reason="sold"` logs a delete as a sale (MK-44).
