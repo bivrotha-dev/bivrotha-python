@@ -5,6 +5,7 @@ import urllib.parse
 import pytest
 
 import bivrotha
+from mgmt_ops_gen import OPS
 
 _FIX = next(p for p in (pathlib.Path(__file__).parents[1] / "testdata/conformance.json",
                         pathlib.Path(__file__).parents[2] / "conformance.json") if p.exists())
@@ -15,11 +16,11 @@ CASES = _DOC["management"]["cases"] + _DOC["jobs"]["cases"]
 def run(cl, call):
     a, op = cl.aspects, call["op"]
     if op == "aspects.list":
-        return a.list(**{k: call.get(k) for k in ("search", "domain", "sensitivity", "limit", "cursor")})
+        return a.list(**{k: call.get(k) for k in ("search", "domain", "sensitivity", "limit", "cursor", "type", "origin")})
     if op == "aspects.all":
         return list(a.all(**{k: call.get(k) for k in ("search", "domain", "sensitivity", "limit")}))
     if op == "aspects.get":
-        return a.get(call["key"], call.get("depth"))
+        return a.get(call["key"], call.get("depth"), types=call.get("types"), min_weight=call.get("minWeight"))
     if op == "aspects.setOverride":
         return a.set_override(call["key"], call["override"])
     if op == "aspects.clearOverride":
@@ -41,7 +42,25 @@ def run(cl, call):
                 "jobs.get": lambda: j.get(call["id"]),
                 "jobs.cancel": lambda: j.cancel(call["id"]),
                 "jobs.wait": lambda: j.wait(call["id"], interval_ms=call.get("intervalMs", 2000))}[op]()
-    return cl.install_vocabulary(call.get("version", "v1"), call.get("merge", False))
+    if op == "vocabulary.install":
+        return cl.install_vocabulary(call.get("version", "v1"), call.get("merge", False), pack=call.get("pack"))
+    if op == "members.tokens":  # list, then end one token when the case names it
+        out = cl.members_tokens(call["userId"], {"orgId": call["orgId"]})
+        return cl.members_revoke_token(call["userId"], call["revoke"], {"orgId": call["orgId"]}) if call.get("revoke") else out
+    if op == "recommend.bulk.download":
+        return cl.recommend_bulk_download(call["id"])
+    if op in OPS:
+        return OPS[op](cl, call)
+    raise AssertionError(f"no Python client method for op {op}")  # fail, never skip
+
+
+def within(want, got):
+    """Every field of want is in got (extra response fields are fine)."""
+    if isinstance(want, dict):
+        return isinstance(got, dict) and all(within(v, got.get(k)) for k, v in want.items())
+    if isinstance(want, list):
+        return isinstance(got, list) and len(got) == len(want) and all(within(a, b) for a, b in zip(want, got))
+    return want == got
 
 
 @pytest.mark.parametrize("c", CASES, ids=[c["name"] for c in CASES])
@@ -68,7 +87,7 @@ def test_management_conformance(c):
             assert isinstance(err, bivrotha.PlanUpgradeRequired)
             assert (err.required_plan, err.feature) == (c["error"]["requiredPlan"], c["error"]["feature"])
     else:
-        assert run(cl, c["call"]) == c["result"]
+        assert within(c["result"], run(cl, c["call"]))
     assert next(ex, None) is None
 
 
