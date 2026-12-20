@@ -428,3 +428,123 @@ class AdminMixin:
     def predictions_create(self, model: dict, org: str | None = None) -> Any:
         """POST /predictions; the decoded JSON."""
         return _admin.call(self, "POST", "/predictions", [], model, {"body":"whole"}, org)
+
+    def region_moves_plan(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /region-moves; the decoded JSON."""
+        return _admin.call(self, "POST", "/region-moves", [], params, {"body":"rest","defaults":{"dryRun":True}}, org)
+
+    def region_moves_cancel(self, id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /region-moves/{…}/cancel; the decoded JSON."""
+        return _admin.call(self, "POST", "/region-moves/{}/cancel", [id], params, {"body":"rest","query":["orgId"]}, org)
+
+    def sandbox_seed(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /sandbox/seed; the decoded JSON."""
+        return _admin.call(self, "POST", "/sandbox/seed", [], params, {"body":"rest","query":["orgId"]}, org)
+
+    def sandbox_clear(self, params: dict | None = None, org: str | None = None) -> Any:
+        """DELETE /sandbox/seed; the decoded JSON."""
+        return _admin.call(self, "DELETE", "/sandbox/seed", [], params, {"body":"none"}, org)
+
+    def legal_network_agreement(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /legal/network-agreement; the decoded JSON."""
+        return _admin.call(self, "GET", "/legal/network-agreement", [], params, {"body":"none"}, org)
+
+    def legal_sign_network_agreement(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /legal/network-agreement; the decoded JSON."""
+        return _admin.call(self, "POST", "/legal/network-agreement", [], params, {"body":"rest"}, org)
+
+    def network_report(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /network/reports; the decoded JSON."""
+        return _admin.call(self, "POST", "/network/reports", [], params, {"body":"rest"}, org)
+
+    def network_reports(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /network/reports; the decoded JSON."""
+        return _admin.call(self, "GET", "/network/reports", [], params, {"body":"none"}, org)
+
+    def audiences_update(self, id: str, body: dict, org: str | None = None) -> Any:
+        """PUT /audiences/{…}; the decoded JSON."""
+        return _admin.call(self, "PUT", "/audiences/{}", [id], body, {"body":"whole"}, org)
+
+    def market_activate(self, license_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /licenses/{…}/activate; the decoded JSON."""
+        return _admin.call(self, "POST", "/licenses/{}/activate", [license_id], params, {"body":"rest"}, org)
+
+    def market_export_license(self, license_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /licenses/{…}/exports; the decoded JSON."""
+        return _admin.call(self, "POST", "/licenses/{}/exports", [license_id], params, {"body":"rest"}, org)
+
+    def market_insight(self, license_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /licenses/{…}/insight; the decoded JSON."""
+        return _admin.call(self, "GET", "/licenses/{}/insight", [license_id], params, {"body":"none"}, org)
+
+    def market_deliveries(self, license_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /licenses/{…}/deliveries; the decoded JSON."""
+        return _admin.call(self, "GET", "/licenses/{}/deliveries", [license_id], params, {"body":"none"}, org)
+
+    def market_listing_licenses(self, listing_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /listings/{…}/licenses; the decoded JSON."""
+        return _admin.call(self, "GET", "/listings/{}/licenses", [listing_id], params, {"body":"none"}, org)
+
+    def market_ledger(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /market/ledger; the decoded JSON."""
+        return _admin.call(self, "GET", "/market/ledger", [], params, {"body":"none"}, org)
+
+    def market_statements(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /market/statements; the decoded JSON."""
+        return _admin.call(self, "GET", "/market/statements", [], params, {"body":"none"}, org)
+
+    def billing_profile(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /billing/profile; the decoded JSON."""
+        return _admin.call(self, "GET", "/billing/profile", [], params, {"body":"none"}, org)
+
+    def billing_set_profile(self, params: dict | None = None, org: str | None = None) -> Any:
+        """PUT /billing/profile; the decoded JSON."""
+        return _admin.call(self, "PUT", "/billing/profile", [], params, {"body":"rest"}, org)
+
+    def billing_portal(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /billing/portal; the decoded JSON."""
+        return _admin.call(self, "GET", "/billing/portal", [], params, {"body":"none"}, org)
+
+    def billing_change_plan(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /billing; the decoded JSON."""
+        return _admin.call(self, "POST", "/billing", [], params, {"body":"rest"}, org)
+
+    def billing_estimate(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /billing/estimate; the decoded JSON."""
+        return _admin.call(self, "POST", "/billing/estimate", [], params, {"body":"rest"}, org)
+
+    def billing_usage_export(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /billing/usage-export; the decoded JSON."""
+        return _admin.call(self, "GET", "/billing/usage-export", [], params, {"body":"none","defaults":{"format":"json"}}, org)
+
+    def alert_kinds_list(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /observability/alert-kinds; the decoded JSON."""
+        return _admin.call(self, "GET", "/observability/alert-kinds", [], params, {"body":"none"}, org)
+
+    def orgs_get(self, org_id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /orgs/{…}; the decoded JSON."""
+        return _admin.call(self, "GET", "/orgs/{}", [org_id], params, {"body":"none"}, org)
+
+    def orgs_update(self, org_id: str, body: dict, org: str | None = None) -> Any:
+        """PATCH /orgs/{…}; the decoded JSON."""
+        return _admin.call(self, "PATCH", "/orgs/{}", [org_id], body, {"body":"whole"}, org)
+
+    def properties_promote(self, id: str, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /properties/{…}/promote; the decoded JSON."""
+        return _admin.call(self, "POST", "/properties/{}/promote", [id], params, {"body":"rest","query":["orgId"],"defaults":{"dryRun":True}}, org)
+
+    def interests_settings_get(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /interests/settings; the decoded JSON."""
+        return _admin.call(self, "GET", "/interests/settings", [], params, {"body":"none"}, org)
+
+    def interests_settings_set(self, params: dict | None = None, org: str | None = None) -> Any:
+        """PUT /interests/settings; the decoded JSON."""
+        return _admin.call(self, "PUT", "/interests/settings", [], params, {"body":"rest"}, org)
+
+    def aspects_coverage(self, params: dict | None = None, org: str | None = None) -> Any:
+        """GET /aspects/coverage; the decoded JSON."""
+        return _admin.call(self, "GET", "/aspects/coverage", [], params, {"body":"none"}, org)
+
+    def aspects_refresh_coverage(self, params: dict | None = None, org: str | None = None) -> Any:
+        """POST /aspects/coverage/refresh; the decoded JSON."""
+        return _admin.call(self, "POST", "/aspects/coverage/refresh", [], params, {"body":"none"}, org)

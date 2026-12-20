@@ -65,7 +65,9 @@ def within(want, got):
 
 @pytest.mark.parametrize("c", CASES, ids=[c["name"] for c in CASES])
 def test_management_conformance(c):
-    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token", sleep=lambda s: None)
+    # OP-12: a case may build the client with the data-space environment, sent next to the org
+    admin = {"org": c["call"]["orgId"], "environment": c["call"]["adminEnvironment"]} if "adminEnvironment" in c["call"] else {}
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token", sleep=lambda s: None, **admin)
     ex = iter(c["exchanges"])
 
     def request(req):

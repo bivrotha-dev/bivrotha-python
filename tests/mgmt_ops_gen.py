@@ -3,7 +3,7 @@
 
 
 def _rest(c, *skip):
-    return {k: v for k, v in c.items() if k != "op" and k not in skip}
+    return {k: v for k, v in c.items() if k not in ("op", "adminEnvironment") and k not in skip}
 
 
 OPS = {
@@ -112,4 +112,34 @@ OPS = {
     "catalogs.complements.delete": lambda cl, c: cl.catalogs_complements_delete(_rest(c)),
     "computedTraits.update": lambda cl, c: cl.computed_traits_update(_rest(c)),
     "predictions.create": lambda cl, c: cl.predictions_create(c["model"]),
+    "regionMoves.plan": lambda cl, c: cl.region_moves_plan(_rest(c)),
+    "regionMoves.cancel": lambda cl, c: cl.region_moves_cancel(c["id"], _rest(c, "id")),
+    "sandbox.seed": lambda cl, c: cl.sandbox_seed(_rest(c)),
+    "sandbox.clear": lambda cl, c: cl.sandbox_clear(_rest(c)),
+    "legal.networkAgreement": lambda cl, c: cl.legal_network_agreement(_rest(c)),
+    "legal.signNetworkAgreement": lambda cl, c: cl.legal_sign_network_agreement(_rest(c)),
+    "network.report": lambda cl, c: cl.network_report(_rest(c)),
+    "network.reports": lambda cl, c: cl.network_reports(_rest(c)),
+    "audiences.update": lambda cl, c: cl.audiences_update(c["id"], c["body"]),
+    "market.activate": lambda cl, c: cl.market_activate(c["licenseId"], _rest(c, "licenseId")),
+    "market.exportLicense": lambda cl, c: cl.market_export_license(c["licenseId"], _rest(c, "licenseId")),
+    "market.insight": lambda cl, c: cl.market_insight(c["licenseId"], _rest(c, "licenseId")),
+    "market.deliveries": lambda cl, c: cl.market_deliveries(c["licenseId"], _rest(c, "licenseId")),
+    "market.listingLicenses": lambda cl, c: cl.market_listing_licenses(c["listingId"], _rest(c, "listingId")),
+    "market.ledger": lambda cl, c: cl.market_ledger(_rest(c)),
+    "market.statements": lambda cl, c: cl.market_statements(_rest(c)),
+    "billing.profile": lambda cl, c: cl.billing_profile(_rest(c)),
+    "billing.setProfile": lambda cl, c: cl.billing_set_profile(_rest(c)),
+    "billing.portal": lambda cl, c: cl.billing_portal(_rest(c)),
+    "billing.changePlan": lambda cl, c: cl.billing_change_plan(_rest(c)),
+    "billing.estimate": lambda cl, c: cl.billing_estimate(_rest(c)),
+    "billing.usageExport": lambda cl, c: cl.billing_usage_export(c["args"]),
+    "alertKinds.list": lambda cl, c: cl.alert_kinds_list(_rest(c)),
+    "orgs.get": lambda cl, c: cl.orgs_get(c["orgId"], _rest(c, "orgId")),
+    "orgs.update": lambda cl, c: cl.orgs_update(c["orgId"], c["body"]),
+    "properties.promote": lambda cl, c: cl.properties_promote(c["id"], _rest(c, "id")),
+    "interests.settings.get": lambda cl, c: cl.interests_settings_get(_rest(c)),
+    "interests.settings.set": lambda cl, c: cl.interests_settings_set(_rest(c)),
+    "aspects.coverage": lambda cl, c: cl.aspects_coverage(_rest(c)),
+    "aspects.refreshCoverage": lambda cl, c: cl.aspects_refresh_coverage(_rest(c)),
 }

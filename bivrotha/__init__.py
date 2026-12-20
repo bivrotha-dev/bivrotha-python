@@ -379,6 +379,8 @@ class Bivrotha(AdminMixin):
         BIVROTHA_PROPERTY_ID (NET_* still work).
         org (default BIVROTHA_ORG) is sent as ?orgId on management calls, for tokens that reach
         several orgs; each management method also takes org= to override it per call.
+        environment (dev or staging; prod is the default) also picks the data space of management
+        calls, sent as ?environment=.
         api_version is the contract date (YYYY-MM-DD) this client was built against, sent as the
         API-Version header on every call: it asserts a minimum and never selects behaviour (a date
         later than the server's is refused with 400 unknown_version, an older one than the oldest
@@ -697,7 +699,9 @@ class Bivrotha(AdminMixin):
     def _mgmt(self, path: str, q: dict | None = None, org: str | None = None) -> str:
         # Admin routes live on the management app, the host the token URL points at.
         base = self._token_url.split("/api/oauth/token")[0].rstrip("/")
-        q = {k: v for k, v in {"orgId": org or self._org, **(q or {})}.items() if v is not None}
+        # `environment` selects the data space (prod is the default and is not sent); a per-call value wins.
+        env = self._env_override if self._env_override != "prod" else None
+        q = {k: v for k, v in {"orgId": org or self._org, "environment": env, **(q or {})}.items() if v is not None}
         return f"{base}/api/v1{path}" + ("?" + urllib.parse.urlencode(q) if q else "")
 
     def paginate(self, path: str, query: dict | None = None, org: str | None = None) -> Iterator[dict]:
