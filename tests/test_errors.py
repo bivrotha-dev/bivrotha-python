@@ -62,3 +62,43 @@ def test_a_retry_loop_follows_retryable_and_waits_retry_after():
     else:
         raise AssertionError("a 500 that says retryable false is not retried")
     assert len(slept) == 1 and slept[0] >= 7 and not answers
+
+
+def test_quota_exceeded_is_never_retried_but_rate_limited_is():
+    import json
+    import urllib.error
+    import io
+    import bivrotha
+
+    quota = {"error": "quota_exceeded", "meter": "accepted_events", "scope": "plan", "limit": 100000,
+             "used": 100000, "resetsAt": "2027-01-01T00:00:00Z", "upgradeUrl": "https://app.bivrotha.com/billing"}
+    answers = [(429, quota, {"retry-after": "1080000"}), (429, {"error": "rate_limited", "retryable": True}, {}),
+               (200, {}, {})]
+    calls = []
+
+    def opener(req, timeout=None):
+        calls.append(req.full_url)
+        status, body, headers = answers[len(calls) - 1] if len(calls) <= len(answers) else (200, {}, {})
+        if status == 200:
+            class R:
+                status = 200
+                headers = {}
+                def read(self): return b"{}"
+                def __enter__(self): return self
+                def __exit__(self, *a): return False
+            return R()
+        raise urllib.error.HTTPError(req.full_url, status, "x", headers, io.BytesIO(json.dumps(body).encode()))
+
+    c = bivrotha.Bivrotha(base_url="https://x.test", api_key="k", property_id="p", opener=opener, sleep=lambda s: None)
+    try:
+        c.lookalike_score("best_customers")
+        raise AssertionError("expected QuotaExceeded")
+    except bivrotha.QuotaExceeded as e:
+        assert isinstance(e, bivrotha.BivrothaError) and not e.retryable and e.retry_after == 1080000
+        assert (e.meter, e.scope, e.limit, e.used) == ("accepted_events", "plan", 100000, 100000)
+        assert (e.resets_at, e.upgrade_url) == ("2027-01-01T00:00:00Z", "https://app.bivrotha.com/billing")
+    assert len(calls) == 1
+    c.lookalike_score("best_customers")  # rate_limited then 200: retried
+    assert len(calls) == 3
+    # an older server's body without retryable:false
+    assert not bivrotha.QuotaExceeded(429, '{"error":"quota_exceeded"}').retryable

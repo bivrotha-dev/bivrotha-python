@@ -26,7 +26,7 @@ SDK_VERSION = "0.4.2"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "BatchResult", "PlanUpgradeRequired", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -68,7 +68,7 @@ class BivrothaError(Exception):
     def retryable(self) -> bool:
         """The body's `retryable` when the server sent it, else true for 0, 408, 429 and 5xx.
         Never 429 erase_rate_limited: the hourly erase budget does not refill by retrying."""
-        if self.code == "erase_rate_limited":
+        if self.code in ("erase_rate_limited", "quota_exceeded"):
             return False
         if self._body_retryable is not None:
             return self._body_retryable
@@ -85,6 +85,27 @@ class PlanUpgradeRequired(BivrothaError):
         self.feature = j.get("feature")
 
 
+class QuotaExceeded(BivrothaError):
+    """429 quota_exceeded (OP-45): the plan's quota on `meter` is used up until `resets_at`. Never retried;
+    `retry_after` is the seconds to the reset, for the caller to decide."""
+
+    def __init__(self, status: int, body: str):
+        super().__init__(status, body)
+        try:
+            j = json.loads(body)
+        except ValueError:
+            j = {}
+        j = j if isinstance(j, dict) else {}
+        num = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else None
+        s = lambda v: v if isinstance(v, str) else None
+        self.meter = s(j.get("meter"))
+        self.scope = s(j.get("scope"))
+        self.limit = num(j.get("limit"))
+        self.used = num(j.get("used"))
+        self.resets_at = s(j.get("resetsAt"))
+        self.upgrade_url = s(j.get("upgradeUrl"))
+
+
 class InvalidCursor(BivrothaError):
     """400 whose fields carry rule invalid_cursor: pass nextCursor back unchanged, with the same sort."""
 
@@ -98,7 +119,9 @@ def _http_error(status: int, body: str, retry_after: str | None = None) -> Bivro
     e = BivrothaError(status, body)
     if e.code == "plan_upgrade_required":
         return PlanUpgradeRequired(status, body)
-    if status == 400 and any(f.get("rule") == "invalid_cursor" for f in e.fields):
+    if status == 429 and e.code == "quota_exceeded":
+        e = QuotaExceeded(status, body)
+    elif status == 400 and any(f.get("rule") == "invalid_cursor" for f in e.fields):
         return InvalidCursor(status, body)
     if retry_after and retry_after.strip().isdigit():
         e.retry_after = int(retry_after)
@@ -733,6 +756,22 @@ class Bivrotha:
             if v is not None:
                 req[k] = v
         return self._send("POST", routes.RECOMMEND, req)
+
+    def list_group_proposals(self, *, kind: str | None = None, status: str | None = None,
+                             limit: int | None = None, cursor: str | None = None) -> dict:
+        """Groups proposed from people who share a postal address or payment fingerprint, oldest first
+        (GET /v1/groups/proposals, server credential): {"proposals": [...], "nextCursor"}. `status` is
+        proposed | accepted | dismissed | all. Off until the organization turns group proposals on."""
+        q = {k: v for k, v in (("kind", kind), ("status", status), ("limit", limit), ("cursor", cursor)) if v is not None}
+        return self._send("GET", "/v1/groups/proposals" + ("?" + urllib.parse.urlencode(q) if q else ""))
+
+    def decide_group_proposal(self, proposal_id: str, action: str, *, group_id: str | None = None,
+                              actor: str | None = None) -> dict:
+        """Accepts or dismisses a proposal (action "accept" | "dismiss"): {"id", "status", "groupId"}.
+        Deciding twice the same way is answered again; the other way is a 409."""
+        body = {"action": action} if group_id is None else {"action": action, "groupId": group_id}
+        q = "?" + urllib.parse.urlencode({"actor": actor}) if actor else ""
+        return self._send("POST", "/v1/groups/proposals/" + urllib.parse.quote(proposal_id, safe="") + q, body)
 
     def lookalike(self, context: dict | None = None, *, subject: dict | None = None, consent: dict | None = None,
                   scope: str | None = None, outcomes: list[str] | None = None, explain: bool | None = None) -> dict:
