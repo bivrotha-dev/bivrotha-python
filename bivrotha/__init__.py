@@ -716,9 +716,11 @@ class Bivrotha(AdminMixin):
         return self._send("GET", self._mgmt("/events/refunds", {"eventId": event_id}, org))
 
     def catalog_upsert(self, items: list[dict], catalog: str = "default", mode: str = "upsert",
-                       org: str | None = None) -> dict:
+                       org: str | None = None, effects: str | None = None) -> dict:
         """PUT /catalogs/items in chunks of 1000. mode "replace" over more than one chunk uses a
-        replace session (REC-3): nothing is deleted until commit; a failed chunk aborts it."""
+        replace session (REC-3): nothing is deleted until commit; a failed chunk aborts it.
+        effects "profile_only" or "none" (MK-44) stores the items without letting their changes start
+        journeys (a history load); "all" or None sends nothing."""
         if not items:
             return {"upserted": 0}
         url = self._mgmt("/catalogs/items", org=org)
@@ -732,6 +734,8 @@ class Bivrotha(AdminMixin):
                 body = {"catalog": catalog, "mode": mode, "items": items[i:i + 1000]}
                 if rid:
                     body["replaceId"] = rid
+                if effects in ("profile_only", "none"):
+                    body["effects"] = effects
                 r = self._send("PUT", url, body, idem=_uuid7()) or {}
                 upserted += r.get("upserted", 0)
                 deleted = r.get("deleted", deleted)
@@ -746,6 +750,29 @@ class Bivrotha(AdminMixin):
                     pass
             raise
         return {"upserted": upserted} if deleted is None else {"upserted": upserted, "deleted": deleted}
+
+    def catalog_import(self, url: str, org: str | None = None, **options: Any) -> dict:
+        """POST /catalogs/items/import (RC-27): queues an import of the file at `url`. The options
+        (catalog, format, compression, mode, replaceId, maxRejects, effects) are posted as given."""
+        return self._send("POST", self._mgmt("/catalogs/items/import", org=org),
+                          {"url": url, **options}, idem=_uuid7())
+
+    def catalog_delete(self, ids: list[str], catalog: str = "default", reason: str | None = None,
+                       org: str | None = None) -> dict:
+        """DELETE /catalogs/items by ids in chunks of 1000. reason "sold" (MK-44) logs each delete as a
+        sale, which starts the journeys whose entry is a sold change; the default "removed" starts none."""
+        deleted = 0
+        for i in range(0, len(ids), 1000):
+            body = {"catalog": catalog, "ids": ids[i:i + 1000], **({"reason": "sold"} if reason == "sold" else {})}
+            deleted += (self._send("DELETE", self._mgmt("/catalogs/items", org=org), body, idem=_uuid7()) or {}).get("deleted", 0)
+        return {"catalog": catalog, "deleted": deleted}
+
+    def catalog_changes(self, catalog: str | None = None, kind: str | None = None,
+                        after: int | None = None, limit: int | None = None, org: str | None = None) -> dict:
+        """GET /catalogs/changes (MK-44): what the catalog log detected (created, price_dropped,
+        back_in_stock, sold, ...), oldest first. Page with `after`; `nextAfter` is set while more follow."""
+        q = {"catalog": catalog, "kind": kind, "after": after, "limit": limit}
+        return self._send("GET", self._mgmt("/catalogs/changes", {k: v for k, v in q.items() if v is not None}, org))
 
     def recent_events(self, status: str | None = None, subject: str | None = None,
                       limit: int | None = None) -> dict:

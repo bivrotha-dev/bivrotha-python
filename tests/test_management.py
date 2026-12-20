@@ -119,6 +119,35 @@ def test_org_default_and_per_call_override():
     assert all("orgId=o3" in u for u in urls[3:])
 
 
+def test_catalog_changes_effects_and_reason():
+    seen = []
+
+    class R:
+        status = 200
+        headers = {}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"items": [], "nextAfter": null, "deleted": 1}'
+
+    def opener(req, timeout=None):
+        seen.append((req.get_method(), req.full_url, json.loads(req.data) if req.data else None))
+        return R()
+
+    cl = bivrotha.Bivrotha("http://edge", api_key="k", token_url="http://app/api/oauth/token",
+                           opener=opener, sleep=lambda s: None)
+    cl.catalog_changes()
+    cl.catalog_changes(catalog="shop", kind="price_dropped", after=3, limit=50)
+    cl.catalog_upsert([{"id": "a"}], effects="all")
+    cl.catalog_upsert([{"id": "a"}], effects="profile_only")
+    cl.catalog_import("https://f/x", effects="none")
+    cl.catalog_delete(["a"], reason="sold")
+    assert seen[0][1] == "http://app/api/v1/catalogs/changes"
+    assert seen[1][1] == "http://app/api/v1/catalogs/changes?catalog=shop&kind=price_dropped&after=3&limit=50"
+    assert "effects" not in seen[2][2] and seen[3][2]["effects"] == "profile_only"
+    assert seen[4][2] == {"url": "https://f/x", "effects": "none"}
+    assert seen[5][0] == "DELETE" and seen[5][2]["reason"] == "sold"
+
+
 def test_api_version_is_sent_as_a_header_only_when_set():
     seen = []
 
