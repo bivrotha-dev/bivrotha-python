@@ -6,6 +6,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Added
 
+- `catalogs_complements_get`, `catalogs_complements_put` and `catalogs_complements_delete` (RC-63, RC-P29) read, write and delete the catalog complement map (manual rows and learned pairs); `recommend(strategy="complements", itemId=..., rules={"complements": {"weights": {...}}})` sends the complements strategy (complete the look) and may answer fallback `no_complements`.
 - `SizeEntry` (a `TypedDict`) and `set_sizes(subject, sizes)` write the `sizes` preference (PF-72, PF-P40): an entry per garment domain and sizing system; keys you do not set are not sent.
 - `catalog_changes(catalog, kind, after, limit)` (`GET /v1/catalogs/changes`), `catalog_import(url, **options)`, `catalog_delete(ids, reason=)` and `effects=` on `catalog_upsert` (`profile_only` or `none` for a history load; `all` sends nothing); `reason="sold"` logs a delete as a sale (MK-44).
 - Every management operation of the shared conformance file as a client method (about 100: `dsr_*`, `rights_*`, `limits_*`, `log_drains_*`, `properties_*`, `property_groups_*`, `operator_access_*`, `connectors_*`, `interests_*`, `requests_*`, `members_*`, `recommend_bulk_*`, `profiles_export`, `profiles_at`, ...), generated from `sdk/go/gen/mgmt_ops.json`; `recommend_bulk_download`, `install_vocabulary(pack=)`, `aspects.list(type=, origin=)`, `aspects.get(types=, min_weight=)`, `lookalike_score(explain=)`.

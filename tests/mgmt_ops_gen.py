@@ -107,4 +107,7 @@ OPS = {
     "recommend.bulk.get": lambda cl, c: cl.recommend_bulk_get(c["id"], _rest(c, "id")),
     "recommend.bulk.list": lambda cl, c: cl.recommend_bulk_list(_rest(c)),
     "recommend.bulk.cancel": lambda cl, c: cl.recommend_bulk_cancel(c["id"], _rest(c, "id")),
+    "catalogs.complements.get": lambda cl, c: cl.catalogs_complements_get(_rest(c)),
+    "catalogs.complements.put": lambda cl, c: cl.catalogs_complements_put(_rest(c)),
+    "catalogs.complements.delete": lambda cl, c: cl.catalogs_complements_delete(_rest(c)),
 }
