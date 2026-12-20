@@ -1095,11 +1095,12 @@ class Bivrotha(AdminMixin):
             "now": int(time.time() * 1000),
         })
         if d["exposure"] and subject:
-            self._expose(key, d["variant"], subject)
+            self._expose(key, d["variant"], subject, int(f.get("epoch") or 0))
         return {**d, "reason": "evaluated" if d["exposure"] else "default"}
 
-    def _expose(self, key: str, variant: str, subject: str) -> None:
-        k = f"{key}\0{variant}\0{subject}"
+    def _expose(self, key: str, variant: str, subject: str, epoch: int = 0) -> None:
+        # AJ-83: the epoch is raised when an experiment on the flag starts or resumes; a new one sends again
+        k = f"{key}\0{variant}\0{subject}\0{epoch}"
         if k in self._exposed or not self._allowed(DEFAULT_PURPOSE):
             return
         self._exposed[k] = None

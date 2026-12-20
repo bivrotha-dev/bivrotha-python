@@ -63,6 +63,33 @@ def test_client_flags_sticky_typed_and_one_exposure():
     assert c.flag("missing", "u1", fallback="fb") == "fb"
 
 
+def test_a_raised_epoch_sends_the_exposure_again_and_the_same_epoch_does_not():
+    epoch = {"n": None}
+    posts = []
+
+    def opener(req, timeout):
+        if req.get_method() == "POST":
+            posts.append(req.data)
+            return _Resp(b"{}")
+        flag = dict(FLAGS["checkout"], **({} if epoch["n"] is None else {"epoch": epoch["n"]}))
+        return _Resp(json.dumps({"environment": "prod", "flags": [flag]}).encode())
+
+    c = Bivrotha("https://e", api_key="s", property_id="p", opener=opener, flags_mode="poll")
+    c.set_consent(["analytics", "personalization"])
+    for _ in range(2):
+        c.flag("checkout", "acct-42")
+    assert len(posts) == 1
+    epoch["n"] = 1
+    c.refresh_flags()
+    for _ in range(2):
+        c.flag("checkout", "acct-42")
+    assert len(posts) == 2
+    c.refresh_flags()
+    for _ in range(2):
+        c.flag("checkout", "acct-42")
+    assert len(posts) == 2
+
+
 def test_read_sse_handles_comments_crlf_and_multiline():
     raw = b'retry: 5000\n\n: ping\n\nevent: flags\r\nid: "e2"\r\ndata: {"a":\ndata: 1}\r\n\r\n'
     lines = io.BytesIO(raw).readlines()
