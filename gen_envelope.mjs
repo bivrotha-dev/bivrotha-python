@@ -105,7 +105,9 @@ ${WANT.map(
         let t = ty(f.type, f.rep, GO, "any", (b) => `[]${b}`);
         if (msgs[f.type]) t = f.rep ? `[]Wire${f.type}` : `*Wire${f.type}`;
         if (f.opt) t = `*${t}`;
-        return `\t${pascal(f.name)} ${t} \`json:"${f.name},omitempty"\``;
+        // the event's attributes object is always on the wire, {} when empty (conformance EV-14)
+        const tag = n === "Envelope" && f.name === "attributes" ? f.name : `${f.name},omitempty`;
+        return `\t${pascal(f.name)} ${t} \`json:"${tag}"\``;
       })
       .join("\n")}\n}\n`,
 ).join("\n")}`;

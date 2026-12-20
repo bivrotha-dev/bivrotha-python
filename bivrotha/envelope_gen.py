@@ -51,6 +51,7 @@ class Campaign(TypedDict, total=False):
     name: str
     term: str
     content: str
+    community: str
 
 
 class Network(TypedDict, total=False):
