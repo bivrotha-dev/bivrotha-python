@@ -1,0 +1,46 @@
+name: ci
+on:
+  push: { branches: [main, "ci/**"], tags: ["v*"] }
+  pull_request:
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { python: ["3.10", "3.13"] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ matrix.python }}" }
+      - run: pip install -e . pytest && pytest
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions: { contents: write, id-token: write, attestations: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: tag matches pyproject.toml version
+        run: grep -q "^version = \"${GITHUB_REF_NAME#v}\"" pyproject.toml
+      - name: CHANGELOG has an entry for the tag, with its migration and deprecation notes
+        run: |
+          node .github/promote.mjs guard "${GITHUB_REF_NAME#v}"
+          node .github/promote.mjs notes "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+        env: { BREAKING_ACK: "${{ vars.BREAKING_ACK }}" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - run: pip install build && python -m build
+      - uses: actions/attest-build-provenance@v2
+        with: { subject-path: "dist/*" }
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --notes-file "$RUNNER_TEMP/notes.md"
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - if: vars.PUBLISH_PYPI == 'true'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        # API token when the secret is set; empty falls back to the trusted publisher (OIDC).
+        with: { password: "${{ secrets.PYPI_API_TOKEN }}" }
+  package-links:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node .github/check-links.mjs --package .
