@@ -25,7 +25,7 @@ from . import routes_gen as routes
 from .admin_gen import AdminMixin
 from ._admin import _q
 
-SDK_VERSION = "0.4.2"
+SDK_VERSION = "0.5.0"
 from .envelope_gen import PURPOSES, Envelope, Subject
 from .flags import evaluate as evaluate_flag
 
