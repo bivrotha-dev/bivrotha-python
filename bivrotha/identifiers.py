@@ -3,10 +3,20 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any
+from typing import Any, Iterable
 
 _EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_SENSITIVE = ("password", "passwd", "secret", "token", "ssn", "cvv", "cvc", "cardnumber", "authorization", "apikey")
+# A key is secret by its whole segments (camelCase, `_`, `-`, `.`), never by a substring: `max_tokens`, `token_count`,
+# `tokenizer` and `passwordless_enabled` are not.
+_WORDS = frozenset(("password", "passwd", "pwd", "passphrase", "secret", "ssn", "cvv", "cvc", "authorization"))
+_JOINED = frozenset(("apikey", "accesskey", "privatekey", "secretkey", "cardnumber", "cardnum", "accesstoken",
+                     "refreshtoken", "idtoken", "authtoken", "apitoken", "bearertoken", "sessiontoken", "csrftoken"))
+
+
+def _secret_key(key: str) -> bool:
+    seg = [x.lower() for x in re.split(r"[^A-Za-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", key)) if x]
+    return seg == ["token"] or any(
+        w in _WORDS or w in _JOINED or (i > 0 and seg[i - 1] + w in _JOINED) for i, w in enumerate(seg))
 
 
 def normalize_email(raw: str) -> str | None:
@@ -51,15 +61,19 @@ def hash_identifier(kind: str, raw: str, default_calling_code: str | None = None
     return None if v is None else hashlib.sha256(v.encode()).hexdigest()
 
 
-def scrub_pii(value: Any) -> Any:
-    """A copy with sensitive keys set to "[redacted]" and email addresses in text to "[email]"."""
-    if isinstance(value, str):
-        return _EMAIL_IN_TEXT.sub("[email]", value)
-    if isinstance(value, (list, tuple)):
-        return [scrub_pii(v) for v in value]
-    if isinstance(value, dict):
-        return {
-            k: "[redacted]" if any(w in str(k).lower().replace("_", "").replace("-", "") for w in _SENSITIVE) else scrub_pii(v)
-            for k, v in value.items()
-        }
-    return value
+def scrub_pii(value: Any, allow: Iterable[str] = (), deny: Iterable[str] = ()) -> Any:
+    """A copy with secret keys set to "[redacted]" and email addresses in text to "[email]". `allow` and `deny`
+    are key names (any case, exact) that are never or always redacted; deny wins."""
+    a, d = {k.lower() for k in allow}, {k.lower() for k in deny}
+
+    def walk(v: Any) -> Any:
+        if isinstance(v, str):
+            return _EMAIL_IN_TEXT.sub("[email]", v)
+        if isinstance(v, (list, tuple)):
+            return [walk(x) for x in v]
+        if isinstance(v, dict):
+            return {k: "[redacted]" if str(k).lower() in d or (str(k).lower() not in a and _secret_key(str(k))) else walk(x)
+                    for k, x in v.items()}
+        return v
+
+    return walk(value)

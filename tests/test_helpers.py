@@ -23,7 +23,7 @@ def test_identifier_conformance(c):
     elif fn == "hashIdentifier":
         got = hash_identifier(c["kind"], c["input"], c.get("defaultCallingCode"))
     else:
-        got = scrub_pii(c["input"])
+        got = scrub_pii(c["input"], c.get("allow", ()), c.get("deny", ()))
     assert got == c["expect"]
 
 
