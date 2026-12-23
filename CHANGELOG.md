@@ -4,6 +4,8 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ## [0.5.0] - 2026-12-22
 
+The deprecation-notice period and the release-candidate week were waived for this pre-1.0 release; see Migration.
+
 ### Added
 
 - `bivrotha.identifiers`: `normalize_email`, `normalize_phone`, `hash_identifier`, `scrub_pii`; `bivrotha.context`: `with_subject(client, subject)` and `from_context()` (contextvars).
