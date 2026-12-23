@@ -25,6 +25,7 @@ class App(TypedDict, total=False):
     build: str
     namespace: str
     installSource: str
+    platform: str
 
 
 class Os(TypedDict, total=False):
