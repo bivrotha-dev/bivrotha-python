@@ -27,9 +27,8 @@ from ._admin import _q
 
 SDK_VERSION = "0.5.0"
 from .envelope_gen import PURPOSES, Envelope, Subject
-from .flags import evaluate as evaluate_flag
 
-__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "SizeEntry", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "evaluate_flag", "money", "normalize_contact", "read_sse", "units", "valid_traceparent"]
+__all__ = ["Aspects", "Bivrotha", "BivrothaError", "InvalidCursor", "Jobs", "RecommendFilters", "SizeEntry", "BatchResult", "PlanUpgradeRequired", "QuotaExceeded", "event_id_from", "money", "normalize_contact", "read_sse", "units", "valid_traceparent"]
 
 DEFAULT_PURPOSE = "analytics"
 # Client credentials are exchanged at the management app, not the edge (C7).
@@ -364,22 +363,17 @@ class Bivrotha(AdminMixin):
         timeout: float = 10.0,
         opener: Callable[..., Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
-        flags_ttl: float = 30.0,
         environment: str | None = None,
         token_url: str = DEFAULT_TOKEN_URL,
-        flags_mode: str = "stream",
         offline_dir: str | None = None,
         org: str | None = None,
         api_version: str | None = None,
     ):
-        """flags_mode "stream" (default) keeps flags current within seconds via GET /v1/flags/stream
-        on a daemon thread started by the first flag call (stop it with close()); "poll" re-reads
-        GET /v1/flags every flags_ttl seconds, conditional on the ETag.
-        Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
+        """Unset base_url, api_key and property_id come from BIVROTHA_EDGE_URL, BIVROTHA_API_KEY and
         BIVROTHA_PROPERTY_ID (NET_* still work).
         org (default BIVROTHA_ORG) is sent as ?orgId on management calls, for tokens that reach
         several orgs; each management method also takes org= to override it per call.
-        environment (dev or staging; prod is the default) also picks the data space of management
+        environment (dev or staging; prod is the default) picks the data space of management
         calls, sent as ?environment=.
         api_version is the contract date (YYYY-MM-DD) this client was built against, sent as the
         API-Version header on every call: it asserts a minimum and never selects behaviour (a date
@@ -411,15 +405,8 @@ class Bivrotha(AdminMixin):
         self._open = _open_with_ua
         self._jwt: tuple[str, float] | None = None
         self._consent: frozenset[str] | None = None  # None = unset = denied
-        # Flags ruleset v2, fetched once and re-read every flags_ttl seconds (evaluated in-process).
-        self._flags_ttl, self._env_override = flags_ttl, environment
-        self._flags: tuple[dict[str, dict], str | None, float] | None = None
-        self._etag = ""
-        self._token_url, self._flags_mode = token_url, flags_mode
-        self._stream: threading.Thread | None = None
-        self._stream_live = False
-        self._closed = threading.Event()
-        self._exposed: dict[str, None] = {}
+        self._env_override = environment
+        self._token_url = token_url
         # Offline outbox: sends that fail transiently are kept on disk and replayed in order.
         self._outbox = os.path.join(offline_dir, "bivrotha-outbox.jsonl") if offline_dir else None
         self._outbox_lock = threading.Lock()
@@ -438,14 +425,6 @@ class Bivrotha(AdminMixin):
         except urllib.error.HTTPError as e:
             self._tl.retry_after = e.headers.get("retry-after") if e.headers else None
             return e.code, e.read()
-
-    def _request_etag(self, req: urllib.request.Request) -> tuple[int, bytes, str]:
-        try:
-            with self._open(req, timeout=self._timeout) as r:
-                h = getattr(r, "headers", None)
-                return r.status, r.read(), (h.get("etag") if h else None) or ""
-        except urllib.error.HTTPError as e:
-            return e.code, e.read(), ""
 
     def token(self) -> str:
         if self._key:
@@ -1056,142 +1035,11 @@ class Bivrotha(AdminMixin):
                 self._sleep(backoff / 2 + random.random() * backoff)
             backoff = min(backoff * 2, 30.0)
 
-    # Flags (FLG-1..6): local evaluation of ruleset v2, same results as the engine and sdk/node.
-
     def _auth_headers(self) -> dict[str, str]:
         pin = {"api-version": self._api_version} if self._api_version else {}
         if self._property:
             return {**pin, "x-bivrotha-property": self._property, "x-bivrotha-secret": self._key or ""}
         return {**pin, "authorization": f"Bearer {self.token()}"}
-
-    def refresh_flags(self) -> dict[str, dict]:
-        """Fetches the property's flag document now, conditional on the last ETag."""
-        headers = self._auth_headers()
-        if self._etag and self._flags is not None:
-            headers["if-none-match"] = self._etag
-        status, raw, etag = self._request_etag(urllib.request.Request(
-            self._base + routes.FLAGS, method="GET", headers=headers))
-        if status == 304 and self._flags is not None:
-            self._flags = (self._flags[0], self._flags[1], time.monotonic())
-            return self._flags[0]
-        if status >= 300:
-            raise _http_error(status, raw.decode(errors="replace"))
-        return self._apply_flags(json.loads(raw) if raw else {}, etag)
-
-    def _apply_flags(self, doc: dict, etag: str) -> dict[str, dict]:
-        flags = {f["key"]: f for f in doc.get("flags") or []}
-        self._flags = (flags, doc.get("environment"), time.monotonic())
-        self._etag = etag
-        return flags
-
-    def close(self) -> None:
-        """Stops the flag stream. The client stays usable (TTL re-reads)."""
-        self._closed.set()
-
-    def _start_stream(self) -> None:
-        if self._stream is None and self._flags_mode == "stream" and not self._closed.is_set():
-            self._stream = threading.Thread(target=self._stream_loop, daemon=True,
-                                            name="bivrotha-flags")
-            self._stream.start()
-
-    def _stream_loop(self) -> None:
-        backoff = 1.0
-        while not self._closed.is_set():
-            try:
-                if self._stream_once():
-                    backoff = 1.0
-            except Exception:  # noqa: BLE001 - reconnect on any failure
-                pass
-            self._stream_live = False
-            # The server closes streams every few minutes on purpose; reconnect with jitter.
-            if self._closed.wait(backoff / 2 + random.random() * backoff):
-                return
-            backoff = min(backoff * 2, 30.0)
-
-    def _stream_once(self) -> bool:
-        headers = {**self._auth_headers(), "accept": "text/event-stream"}
-        if self._etag:
-            headers["last-event-id"] = self._etag
-        req = urllib.request.Request(self._base + routes.FLAGS_STREAM, headers=headers)
-        healthy = False
-        # The server pings well inside this read timeout; a silent socket is treated as dead.
-        with self._open(req, timeout=max(self._timeout, 90.0)) as r:
-            if r.status != 200:
-                return False
-            self._stream_live = True
-            for ev in read_sse(r):
-                if self._closed.is_set():
-                    break
-                if ev["event"] == "flags":
-                    self._apply_flags(json.loads(ev["data"]), ev["id"])
-                    healthy = True
-        return healthy
-
-    def _ruleset(self) -> tuple[dict[str, dict], str | None]:
-        self._start_stream()
-        # While the stream is connected it pushes every change; the TTL re-read is the fallback.
-        stale = self._flags is not None and not self._stream_live and \
-            time.monotonic() - self._flags[2] >= self._flags_ttl
-        if self._flags is None or stale:
-            try:
-                self.refresh_flags()
-            except (BivrothaError, OSError, ValueError):
-                if self._flags is None:
-                    raise
-        assert self._flags is not None
-        return self._flags[0], self._flags[1]
-
-    def flag_decision(self, key: str, subject: str | None, *, segments: list[str] | None = None,
-                      traits: dict | None = None, fallback: str = "control") -> dict:
-        """{variant, value, exposure, reason}. `subject` should be the account id once known, so the
-        variant is the same on every device (FLG-3). Without the personalization purpose, or for an
-        unknown flag, the fallback. One `$exposure` event is logged per subject, flag and variant."""
-        miss = {"variant": fallback, "value": fallback, "exposure": False}
-        if not self._allowed("personalization"):
-            return {**miss, "reason": "no_consent"}
-        try:
-            flags, env = self._ruleset()
-        except (BivrothaError, OSError, ValueError):
-            return {**miss, "reason": "unknown_flag"}
-        f = flags.get(key)
-        if f is None:
-            return {**miss, "reason": "unknown_flag"}
-        d = evaluate_flag(f, {
-            "subject": subject, "personalization": True, "segments": segments or [],
-            "traits": traits or {}, "environment": self._env_override or env,
-            "now": int(time.time() * 1000),
-        })
-        if d["exposure"] and subject:
-            self._expose(key, d["variant"], subject, int(f.get("epoch") or 0))
-        return {**d, "reason": "evaluated" if d["exposure"] else "default"}
-
-    def _expose(self, key: str, variant: str, subject: str, epoch: int = 0) -> None:
-        # AJ-83: the epoch is raised when an experiment on the flag starts or resumes; a new one sends again
-        k = f"{key}\0{variant}\0{subject}\0{epoch}"
-        if k in self._exposed or not self._allowed(DEFAULT_PURPOSE):
-            return
-        self._exposed[k] = None
-        if len(self._exposed) > 50_000:  # bounded: forget the oldest; readouts dedupe repeats
-            del self._exposed[next(iter(self._exposed))]
-        try:
-            self.track("$exposure", {"flag": key, "variant": variant}, {"anonymousId": subject})
-        except (BivrothaError, OSError):
-            pass  # an exposure must never break the caller's request
-
-    def flag(self, key: str, subject: str | None, **kw: Any) -> str:
-        return self.flag_decision(key, subject, **kw)["variant"]
-
-    def flag_value(self, key: str, subject: str | None, fallback: Any, **kw: Any) -> Any:
-        """Typed value (FLG-5): `fallback` without consent, for an unknown flag or another type."""
-        d = self.flag_decision(key, subject, **kw)
-        v = d["value"] if d["reason"] in ("evaluated", "default") else None
-        if v is None or fallback is None:
-            return fallback if v is None else v
-        if isinstance(fallback, bool) or isinstance(v, bool):
-            return v if isinstance(v, bool) and isinstance(fallback, bool) else fallback
-        if isinstance(fallback, (int, float)):
-            return v if isinstance(v, (int, float)) else fallback
-        return v if isinstance(v, type(fallback)) else fallback
 
 
 class Aspects:

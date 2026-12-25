@@ -2,6 +2,16 @@
 
 All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow [semver](https://semver.org/) (see STABILITY.md).
 
+## [Unreleased]
+
+### Removed
+
+- **Breaking:** flags and experiments: `flag`, `flag_value`, `flag_decision`, `refresh_flags`, `close`, `evaluate_flag`, the `bivrotha.flags` module and the `flags_ttl` and `flags_mode` options.
+
+### Migration
+
+- Feature flags and experiments are no longer part of Bivrotha; use a flag service such as Lucida or any OpenFeature provider. Customers keep sending `$exposure` through `track` if they want it in Bivrotha.
+
 ## [0.5.0] - 2026-12-22
 
 The deprecation-notice period and the release-candidate week were waived for this pre-1.0 release; see Migration.

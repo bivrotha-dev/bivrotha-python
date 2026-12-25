@@ -46,3 +46,14 @@ def test_offline_outbox_keeps_and_replays_in_order(tmp_path):
     up["on"] = True
     c.track("c")  # a success replays the outbox
     assert len(got) == 3 and c.flush_offline() == 0
+
+
+def test_client_credentials_use_the_management_token_url():
+    urls = []
+
+    def opener(req, timeout):
+        urls.append(req.full_url)
+        return _Resp(json.dumps({"access_token": "jwt", "expires_in": 3600}).encode())
+
+    c = Bivrotha("https://edge.invalid", client_id="i", client_secret="s", opener=opener)
+    assert c.token() == "jwt" and urls == ["https://app.bivrotha.com/api/oauth/token"]

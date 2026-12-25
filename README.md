@@ -35,10 +35,6 @@ bv.batch([{"event": "view"}, {"event": "ad_click", "purpose": "advertising"}])  
 | `batch(events, defaults=None, atomic=False) -> BatchResult`                                            | `POST /v1/batch`                      | items: `event`, `props?`, `subject?`, `purpose?`; returns how many were sent (an int) with `.replayed`, `.payload_mismatches`, `.events`; `defaults` = fields shared by the batch (EV-20); `atomic` = all or nothing |
 | `identify(account_id=None, anonymous_id=None, contact=None, traits=None, purpose="analytics") -> bool` | `POST /v1/identify`                   | contact: `email`, `phone`                                                                                                                                                                                            |
 | `features(subject, patterns, purpose)`                                                                 | `GET /v1/profiles/{subject}/features` |                                                                                                                                                                                                                      |
-| `flag(key, subject, segments=None, traits=None, fallback="control") -> str`                            | `GET /v1/flags` (cached)              | local evaluation of flags ruleset v2; needs `personalization`                                                                                                                                                        |
-| `flag_value(key, subject, fallback, ...)`                                                              | –                                     | typed value; `fallback` on another type or unknown flag                                                                                                                                                              |
-| `flag_decision(key, subject, ...) -> dict`                                                             | –                                     | `variant`, `value`, `exposure`, `reason`                                                                                                                                                                             |
-| `refresh_flags()`                                                                                      | `GET /v1/flags`                       | re-read now (ETag); `flags_mode="stream"` (default) applies `GET /v1/flags/stream` changes within seconds, `"poll"` re-reads every `flags_ttl` s; `close()` stops the stream                                         |
 | `revoke(subject, purposes=None, erase=False)`                                                          | `POST /v1/consent/revoke`             | withdraws purposes (all when `None`)                                                                                                                                                                                 |
 | `consent_get(subject)`                                                                                 | `GET /v1/consent/{subject}`           | stored consent of the person (all linked ids): `purposes`, `denied`, `answers`, `receipts`                                                                                                                           |
 | `flush_offline()`                                                                                      | –                                     | with `offline_dir`, transiently failed sends wait in an outbox and replay in order                                                                                                                                   |
@@ -90,19 +86,6 @@ generators over every page; `recommend_bulk_download(id)` returns the run's rows
 (`node ../go/gen/gen_mgmt.mjs`) from `../go/gen/mgmt_ops.json`; do not edit `bivrotha/admin_gen.py`.
 
 Tests: `pip install -e . pytest && pytest` (includes the shared `conformance.json` cases).
-
-## Flags
-
-Flags are evaluated in-process from the cached ruleset (no request per call), with the same
-hash and rules as the engine and every other SDK (pinned by `sdk/flags-v2-vectors.json`). Pass
-the account id once known as `subject`, so a person sees one variant on every device. A random
-assignment sends one `$exposure` event per subject (needs `analytics`).
-
-```python
-bv.set_consent(["analytics", "personalization"])
-bv.flag("checkout", "acct_1", traits={"plan": "pro"})      # "b"
-bv.flag_value("limit", "acct_1", 10)                         # typed: 20
-```
 
 ## Compatibility and support
 
