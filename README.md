@@ -16,11 +16,11 @@ import os
 from bivrotha import Bivrotha, BivrothaError
 
 bv = Bivrotha(
-    "https://edge.bivrotha.com",
+    "https://edge.bivrotha.com",                      # optional: this is the default
     api_key=os.environ["BIVROTHA_PROPERTY_SECRET"],
     property_id=os.environ["BIVROTHA_PROPERTY_ID"],   # property secret sent as X-Bivrotha-* headers
 )
-# or: Bivrotha(base_url, client_id=..., client_secret=...)  (OAuth client credentials)
+# or: Bivrotha(client_id=..., client_secret=...)  (OAuth client credentials)
 
 bv.set_consent(["analytics"])          # fail-closed: nothing is sent before this
 bv.track("purchase", {"total": 42}, subject={"accountId": "u_1"})
