@@ -177,14 +177,6 @@ class AdminMixin:
         """GET /catalogs/sensitivity; the decoded JSON."""
         return _admin.call(self, "GET", "/catalogs/sensitivity", [], params, {"body":"none"}, org)
 
-    def support_report(self, params: dict | None = None, org: str | None = None) -> Any:
-        """POST /support/tickets; the decoded JSON."""
-        return _admin.call(self, "POST", "/support/tickets", [], params, {"body":"rest"}, org)
-
-    def support_get(self, id: str, params: dict | None = None, org: str | None = None) -> Any:
-        """GET /support/tickets/{…}; the decoded JSON."""
-        return _admin.call(self, "GET", "/support/tickets/{}", [id], params, {"body":"none"}, org)
-
     def requests_deprecated(self, params: dict | None = None, org: str | None = None) -> Any:
         """GET /requests; the decoded JSON."""
         return _admin.call(self, "GET", "/requests", [], params, {"body":"none","fixed":{"deprecated":"1"}}, org)

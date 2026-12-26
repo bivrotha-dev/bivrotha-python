@@ -49,8 +49,6 @@ OPS = {
     "eventSensitiveTerms.get": lambda cl, c: cl.event_sensitive_terms_get(_rest(c)),
     "sensitivity.checkBatch": lambda cl, c: cl.sensitivity_check_batch(_rest(c)),
     "catalogSensitivity.get": lambda cl, c: cl.catalog_sensitivity_get(_rest(c)),
-    "support.report": lambda cl, c: cl.support_report(_rest(c)),
-    "support.get": lambda cl, c: cl.support_get(c["id"], _rest(c, "id")),
     "requests.deprecated": lambda cl, c: cl.requests_deprecated(_rest(c)),
     "billing.sla": lambda cl, c: cl.billing_sla(_rest(c)),
     "billing.claimSla": lambda cl, c: cl.billing_claim_sla(_rest(c)),
