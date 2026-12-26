@@ -1,0 +1,43 @@
+# DX-103: the issue form of an SDK mirror. tools/sdk-ci/overlay.py copies it to
+# .github/ISSUE_TEMPLATE/sdk.yml of every mirror, with py set to the SDK's folder name.
+# The fields can be prefilled from the link: ?template=sdk.yml&package=...&version=...
+name: Problem with this package
+description: The package, its README or its documentation does not work or is wrong
+title: "[sdk] "
+labels: ["sdk:py"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not put secrets (`bvk_` keys, `bvpat_` tokens) or customer data in this issue. Without a
+        GitHub account, run `bivrotha feedback docs packages/py -m "what is wrong"` instead.
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: The README section or docs page, e.g. `packages/py` or `quickstart`
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Package
+      description: The package name as installed
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The version you run (`npm ls`, `pip show`, ...)
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+      description: Include the error text and, for an API call, the `X-Request-Id` of the response
+    validations:
+      required: true
