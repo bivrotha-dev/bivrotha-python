@@ -10,7 +10,7 @@ All notable changes to this SDK. Format: [Keep a Changelog](https://keepachangel
 
 ### Migration
 
-- Feature flags and experiments are no longer part of Bivrotha; use a flag service such as Lucida or any OpenFeature provider. Customers keep sending `$exposure` through `track` if they want it in Bivrotha.
+- Feature flags and experiments are no longer part of Bivrotha; use an OpenFeature provider or another flag service. Customers keep sending `$exposure` through `track` if they want it in Bivrotha.
 
 ## [0.5.0] - 2026-12-22
 
