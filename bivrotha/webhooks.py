@@ -78,17 +78,13 @@ def _header(headers: Mapping[str, Any], name: str) -> str | None:
 
 
 def _type_of(data: Any) -> str | None:
-    """The type of a body that carries no X-Bivrotha-Event (journey sends, or a bare signature)."""
+    """The type of a body that carries no X-Bivrotha-Event ."""
     if not isinstance(data, dict):
         return None
     if isinstance(data.get("type"), str):
         return data["type"]  # management envelope, incident
     if data.get("source") == "bivrotha" and data.get("status") in ("firing", "resolved"):
         return f"alert.{data['status']}"
-    if data.get("name") == "journey.send":
-        attrs = data.get("attributes")
-        failed = isinstance(attrs, dict) and "reason" in attrs
-        return "journey.message_failed" if failed else "journey.message_sent"
     if isinstance(data.get("kind"), str) and "change_id" in data:
         return data["kind"]  # profile change
     return None
